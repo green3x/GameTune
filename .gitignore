@@ -1,0 +1,11 @@
+# Build output (GameTune.exe is attached to GitHub Releases)
+dist/
+obj/
+bin/
+
+# IDE and local files
+.vs/
+*.user
+*.suo
+*.tmp
+*.log
