@@ -29,7 +29,7 @@ namespace GameTune
         private FlowLayoutPanel _monitorFlow;
         private ChipStrip _presetStrip;
         private readonly Label[] _rowLabels = new Label[5];
-        private readonly Label[] _valueLabels = new Label[5];
+        private readonly NumericValueBox[] _valueBoxes = new NumericValueBox[5];
         private readonly ModernSlider[] _sliders = new ModernSlider[5];
         private readonly FlatButton[] _presetButtons = new FlatButton[4];
         private FlatButton _btnReset;
@@ -134,13 +134,35 @@ namespace GameTune
                 _rowLabels[i] = MakeLabel(names[i], Theme.Body, Theme.Text, 22, y - 1, 240, 21, Theme.Panel);
                 Controls.Add(_rowLabels[i]);
 
-                _valueLabels[i] = MakeLabel("", Theme.Value, Theme.TextDim, ClientSize.Width - 22 - 96, y - 1, 96, 21, Theme.Panel);
-                _valueLabels[i].TextAlign = ContentAlignment.MiddleRight;
-                Controls.Add(_valueLabels[i]);
+                NumericValueBox box = new NumericValueBox();
+                box.BackColor = Theme.Panel;
+                box.Bounds = new Rectangle(ClientSize.Width - 22 - 88, y - 3, 88, 26);
+                box.Tag = i;
+                box.TabIndex = i * 2 + 1;
+                if (i == IndexVibrance) box.Kind = SliderValueKind.Percent;
+                else if (i == IndexGamma) box.Kind = SliderValueKind.Gamma;
+                else box.Kind = SliderValueKind.Signed;
+                if (i == IndexVibrance)
+                {
+                    box.Minimum = Limits.VibranceMin; box.Maximum = Limits.VibranceMax; box.DefaultValue = 0;
+                }
+                else if (i == IndexGamma)
+                {
+                    box.Minimum = Limits.GammaMin; box.Maximum = Limits.GammaMax; box.DefaultValue = Limits.GammaNeutral;
+                }
+                else
+                {
+                    box.Minimum = -50; box.Maximum = 50; box.DefaultValue = 0;
+                }
+                box.ValueCommitted += OnValueBoxCommitted;
+                _tips.SetToolTip(box, "Нажмите, чтобы ввести значение вручную · Enter — применить, Esc — отмена");
+                _valueBoxes[i] = box;
+                Controls.Add(box);
 
                 ModernSlider s = new ModernSlider();
                 s.BackColor = Theme.Panel;
                 s.Bounds = new Rectangle(22, y + 19, ClientSize.Width - 44, 28);
+                s.TabIndex = i * 2 + 2;
                 if (i == IndexVibrance)
                 {
                     s.Minimum = Limits.VibranceMin; s.Maximum = Limits.VibranceMax; s.DefaultValue = 0;
@@ -364,7 +386,9 @@ namespace GameTune
                 chip.BackColor = Theme.Panel;
                 chip.CornerRadius = 15;
                 chip.Selected = string.Equals(monitor.StableId, _selectedMonitorId, StringComparison.OrdinalIgnoreCase);
-                chip.Bounds = new Rectangle(i * 94, 0, 88, 30);
+                chip.Size = new Size(88, 30);
+                // FlowLayoutPanel adds Margin.Top by default (3 px) and would clip the chip's rounded bottom edge.
+                chip.Margin = new Padding(0, 0, 6, 0);
                 chip.Click += delegate
                 {
                     _selectedMonitorId = monitor.StableId;
@@ -442,7 +466,9 @@ namespace GameTune
 
                 string presetName = target != null && target.ActivePreset != null ? target.ActivePreset.Name : "Основной";
                 _lblHeader.Text = target != null ? target.Name : "Нет профиля";
-                if (_controller.ActiveGameProfile != null)
+                if (!_controller.ColorEnabled)
+                    _lblStatus.Text = "Цветокоррекция выключена · эффекты не применяются";
+                else if (_controller.ActiveGameProfile != null)
                     _lblStatus.Text = "В игре · пресет «" + presetName + "» · изменения применяются сразу";
                 else if (_startedPreview || _controller.QuickPreviewOwned)
                     _lblStatus.Text = "Тест · пресет «" + presetName + "» · при закрытии панели настройки вернутся";
@@ -458,8 +484,9 @@ namespace GameTune
                         _sliders[i].SetValueSilent(_sliders[i].DefaultValue);
                         _sliders[i].Enabled = false;
                         _rowLabels[i].ForeColor = Theme.TextMuted;
-                        _valueLabels[i].Text = "—";
-                        _valueLabels[i].ForeColor = Theme.TextMuted;
+                        _valueBoxes[i].Enabled = false;
+                        _valueBoxes[i].SetPlaceholder("—");
+                        _valueBoxes[i].SetValueSilent(_valueBoxes[i].DefaultValue);
                     }
                     for (int i = 0; i < _presetButtons.Length; i++) { _presetButtons[i].Enabled = false; _presetButtons[i].Selected = false; }
                     _btnReset.Enabled = false;
@@ -482,14 +509,14 @@ namespace GameTune
                     _rowLabels[i].ForeColor = (monitorEnabled && !dvcUnavailable) ? Theme.Text : Theme.TextMuted;
                     if (dvcUnavailable)
                     {
-                        _valueLabels[i].Text = "н/д";
-                        _valueLabels[i].ForeColor = Theme.TextMuted;
+                        _valueBoxes[i].Enabled = false;
+                        _valueBoxes[i].SetPlaceholder("н/д");
                     }
                     else
                     {
-                        _valueLabels[i].Text = FormatSliderValue(i, values[i]);
-                        bool isDefault = values[i] == _sliders[i].DefaultValue;
-                        _valueLabels[i].ForeColor = !monitorEnabled ? Theme.TextMuted : (isDefault ? Theme.TextDim : Theme.Accent);
+                        _valueBoxes[i].ClearPlaceholder();
+                        _valueBoxes[i].Enabled = monitorEnabled;
+                        _valueBoxes[i].SetValueSilent(values[i]);
                     }
                 }
 
@@ -506,21 +533,27 @@ namespace GameTune
             }
         }
 
-        private string FormatSliderValue(int index, int value)
+        private void OnValueBoxCommitted(object sender, EventArgs e)
         {
+            if (_syncing) return;
+            NumericValueBox box = sender as NumericValueBox;
+            Profile target = TargetProfile;
+            MonitorInfo mon = GetSelectedMonitor();
+            if (box == null || target == null || mon == null) return;
+            MonitorSetting setting = _controller.GetMonitorSetting(target, mon);
+            if (setting == null || !setting.Enabled) return;
+            int index = box.Tag is int ? (int)box.Tag : -1;
             switch (index)
             {
-                case IndexBrightness:
-                case IndexContrast:
-                case IndexTemperature:
-                    return Theme.FormatSigned(value);
-                case IndexGamma:
-                    return (value / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
-                case IndexVibrance:
-                    return value > 0 ? "+" + value.ToString() + "%" : "0%";
-                default:
-                    return value.ToString();
+                case IndexBrightness: setting.Brightness = box.Value; break;
+                case IndexContrast: setting.Contrast = box.Value; break;
+                case IndexGamma: setting.Gamma = box.Value; break;
+                case IndexTemperature: setting.Temperature = box.Value; break;
+                case IndexVibrance: setting.Vibrance = box.Value; break;
+                default: return;
             }
+            _sliders[index].SetValueSilent(box.Value);
+            _controller.NotifyProfileEdited(target, true);
         }
 
         private void OnSliderValueChanged(object sender, EventArgs e)

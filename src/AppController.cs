@@ -27,6 +27,13 @@ namespace GameTune
             get { return ActiveGameProfile ?? PreviewProfile; }
         }
 
+        /// <summary>
+        /// Session-level switch for the colour correction itself. When off, monitors are
+        /// restored to their original state while profiles, game detection and previews
+        /// keep tracking as usual; turning it on reapplies the effective profile.
+        /// </summary>
+        public bool ColorEnabled { get { return _colorEnabled; } }
+
         public ProfilePreset SelectedPreset
         {
             get { return SelectedProfile == null ? null : SelectedProfile.ActivePreset; }
@@ -51,6 +58,7 @@ namespace GameTune
         private readonly Timer _pollTimer;
         private readonly Timer _saveTimer;
         private bool _quickPreviewOwned;
+        private bool _colorEnabled = true;
         private bool _started;
         private bool _disposed;
         private string _lastGameSignature = "";
@@ -252,7 +260,7 @@ namespace GameTune
 
         private void ReapplyEffective()
         {
-            Profile effective = EffectiveProfile;
+            Profile effective = _colorEnabled ? EffectiveProfile : null;
             if (effective != null) Engine.ApplyProfile(effective);
             else Engine.ResetAll();
             if (!string.IsNullOrEmpty(Engine.LastError))
@@ -262,13 +270,26 @@ namespace GameTune
         public void NotifyProfileEdited(Profile profile, bool visual)
         {
             if (profile == null) return;
-            if (visual && EffectiveProfile == profile)
+            if (visual && _colorEnabled && EffectiveProfile == profile)
             {
                 Engine.ApplyProfile(profile);
                 if (!string.IsNullOrEmpty(Engine.LastError)) SettingsStore.Log(Engine.LastError);
             }
             SaveDebounced();
             RaiseProfileEdited(profile);
+        }
+
+        public void ToggleColorEnabled()
+        {
+            SetColorEnabled(!_colorEnabled);
+        }
+
+        public void SetColorEnabled(bool enabled)
+        {
+            if (_colorEnabled == enabled) return;
+            _colorEnabled = enabled;
+            ReapplyEffective();
+            RaiseStateChanged();
         }
 
         // ------------------------------------------------------------------
@@ -350,6 +371,7 @@ namespace GameTune
             ActiveGameProfile = null;
             PreviewProfile = null;
             _quickPreviewOwned = false;
+            _colorEnabled = true;
             ReapplyEffective();
             SaveNow();
             RaiseStateChanged();
@@ -691,9 +713,10 @@ namespace GameTune
             return true;
         }
 
-        public void SetGlobalHotkeys(Hotkey quickPanel, List<Hotkey> presetHotkeys)
+        public void SetGlobalHotkeys(Hotkey quickPanel, Hotkey colorToggle, List<Hotkey> presetHotkeys)
         {
             Settings.QuickPanelHotkey = Hotkey.CloneValid(quickPanel);
+            Settings.ColorToggleHotkey = Hotkey.CloneValid(colorToggle);
             Settings.PresetHotkeys = new List<Hotkey>();
             for (int i = 0; i < Limits.PresetSlots; i++)
             {

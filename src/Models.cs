@@ -349,6 +349,7 @@ namespace GameTune
         public bool StartWithWindows = false;
         public string SelectedProfileId = "";
         public Hotkey QuickPanelHotkey = Hotkey.DefaultQuickPanel();
+        public Hotkey ColorToggleHotkey = null;
         public List<Hotkey> PresetHotkeys = new List<Hotkey>(Hotkey.CreateDefaultPresetHotkeys());
         public List<Profile> Profiles = new List<Profile>();
 
@@ -366,6 +367,7 @@ namespace GameTune
             Version = 2;
 
             if (QuickPanelHotkey != null && !QuickPanelHotkey.IsValid) QuickPanelHotkey = null;
+            if (ColorToggleHotkey != null && !ColorToggleHotkey.IsValid) ColorToggleHotkey = null;
 
             if (PresetHotkeys == null)
                 PresetHotkeys = new List<Hotkey>(Hotkey.CreateDefaultPresetHotkeys());

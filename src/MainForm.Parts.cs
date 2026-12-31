@@ -118,16 +118,43 @@ namespace GameTune
                 _rowLabels[i] = MakeLabel(names[i], Theme.Body, Theme.Text, 23, y - 2, 240, 22, Theme.Panel);
                 _editorCard.Controls.Add(_rowLabels[i]);
 
-                _valueLabels[i] = MakeLabel("", Theme.Value, Theme.TextDim, w - 24 - 140, y - 2, 140, 22, Theme.Panel);
-                _valueLabels[i].TextAlign = ContentAlignment.MiddleRight;
-                _valueLabels[i].Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                _editorCard.Controls.Add(_valueLabels[i]);
+                NumericValueBox box = new NumericValueBox();
+                box.BackColor = Theme.Panel;
+                box.Bounds = new Rectangle(w - 24 - 96, y - 3, 96, 26);
+                box.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                box.Tag = i;
+                box.TabIndex = i * 2 + 1;
+                if (i == IndexVibrance) box.Kind = SliderValueKind.Percent;
+                else if (i == IndexGamma) box.Kind = SliderValueKind.Gamma;
+                else box.Kind = SliderValueKind.Signed;
+                if (i == IndexVibrance)
+                {
+                    box.Minimum = Limits.VibranceMin;
+                    box.Maximum = Limits.VibranceMax;
+                    box.DefaultValue = 0;
+                }
+                else if (i == IndexGamma)
+                {
+                    box.Minimum = Limits.GammaMin;
+                    box.Maximum = Limits.GammaMax;
+                    box.DefaultValue = Limits.GammaNeutral;
+                }
+                else
+                {
+                    box.Minimum = -50;
+                    box.Maximum = 50;
+                    box.DefaultValue = 0;
+                }
+                box.ValueCommitted += OnValueBoxCommitted;
+                _tips.SetToolTip(box, "Нажмите, чтобы ввести значение вручную · Enter — применить, Esc — отмена");
+                _valueBoxes[i] = box;
+                _editorCard.Controls.Add(box);
 
                 ModernSlider s = new ModernSlider();
                 s.BackColor = Theme.Panel;
                 s.Bounds = new Rectangle(23, y + 20, w - 46, 28);
                 s.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                s.TabIndex = i + 1;
+                s.TabIndex = i * 2 + 2;
                 if (i == IndexVibrance)
                 {
                     s.Minimum = Limits.VibranceMin;
@@ -493,8 +520,9 @@ namespace GameTune
                         _sliders[i].Enabled = false;
                         _sliders[i].SetValueSilent(_sliders[i].DefaultValue);
                         _rowLabels[i].ForeColor = Theme.TextMuted;
-                        _valueLabels[i].Text = "—";
-                        _valueLabels[i].ForeColor = Theme.TextMuted;
+                        _valueBoxes[i].Enabled = false;
+                        _valueBoxes[i].SetPlaceholder("—");
+                        _valueBoxes[i].SetValueSilent(_valueBoxes[i].DefaultValue);
                     }
                     for (int i = 0; i < _presetButtons.Length; i++) { _presetButtons[i].Enabled = false; _presetButtons[i].Selected = false; }
                     _btnResetMonitor.Enabled = false;
@@ -522,15 +550,14 @@ namespace GameTune
 
                     if (dvcUnavailable)
                     {
-                        _valueLabels[i].Text = "н/д";
-                        _valueLabels[i].ForeColor = Theme.TextMuted;
+                        _valueBoxes[i].Enabled = false;
+                        _valueBoxes[i].SetPlaceholder("н/д");
                     }
                     else
                     {
-                        _valueLabels[i].Text = FormatSliderValue(i, values[i]);
-                        bool isDefault = values[i] == _sliders[i].DefaultValue;
-                        if (!monitorEnabled) _valueLabels[i].ForeColor = Theme.TextMuted;
-                        else _valueLabels[i].ForeColor = isDefault ? Theme.TextDim : Theme.Accent;
+                        _valueBoxes[i].ClearPlaceholder();
+                        _valueBoxes[i].Enabled = monitorEnabled;
+                        _valueBoxes[i].SetValueSilent(values[i]);
                     }
                 }
 
@@ -544,23 +571,6 @@ namespace GameTune
             finally
             {
                 _syncing = oldSync;
-            }
-        }
-
-        private string FormatSliderValue(int index, int value)
-        {
-            switch (index)
-            {
-                case IndexBrightness:
-                case IndexContrast:
-                case IndexTemperature:
-                    return Theme.FormatSigned(value);
-                case IndexGamma:
-                    return (value / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
-                case IndexVibrance:
-                    return value > 0 ? "+" + value.ToString() + "%" : "0%";
-                default:
-                    return value.ToString();
             }
         }
 
@@ -663,6 +673,14 @@ namespace GameTune
             }
             if (_trayQuick != null)
                 _trayQuick.Text = valid ? "Быстрая панель   " + full : "Быстрая панель (сочетание не назначено)";
+
+            Hotkey color = _controller.Settings.ColorToggleHotkey;
+            bool colorValid = color != null && color.IsValid;
+            if (_trayColor != null)
+            {
+                string colorName = _controller.ColorEnabled ? "Цветокоррекция" : "Цветокоррекция выключена";
+                _trayColor.Text = colorValid ? colorName + "   " + color.ToDisplayString() : colorName;
+            }
         }
 
         private void LayoutBottomButtons()
@@ -748,6 +766,22 @@ namespace GameTune
                 statusShort = "ожидание игры";
             }
 
+            if (!_controller.ColorEnabled)
+            {
+                Hotkey toggle = _controller.Settings.ColorToggleHotkey;
+                bool hasToggle = toggle != null && toggle.IsValid;
+                _lblStatusTitle.Text = "Цветокоррекция выключена";
+                _lblStatusTitle.ForeColor = Theme.Warning;
+                _lblStatusDetail.Text = "Изображение возвращено к исходному."
+                    + (hasToggle
+                        ? " Нажмите " + toggle.ToDisplayString() + ", чтобы включить снова."
+                        : " Включить можно в меню трея или сочетанием из «Настроек».");
+                _lblInfoDetail.Text = "Цветокоррекция выключена"
+                    + (active != null ? " · в игре: " + active.Name : (preview != null ? " · тест: " + preview.Name : ""))
+                    + (hasToggle ? " · " + toggle.ToDisplayString() : "");
+                statusShort = "цветокоррекция выключена";
+            }
+
             _lblInfoDetail.ForeColor = Theme.TextDim;
             LayoutBottomButtons();
             UpdateHotkeyUi();
@@ -772,6 +806,7 @@ namespace GameTune
         private void UpdateTrayState(string statusShort)
         {
             if (_trayAuto != null) _trayAuto.Checked = _controller.Settings.AutoEnabled;
+            if (_trayColor != null) _trayColor.Checked = _controller.ColorEnabled;
             if (_tray != null)
             {
                 string text = "GameTune — " + statusShort;

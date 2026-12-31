@@ -88,12 +88,15 @@ namespace GameTune
     {
         private const string DefaultHintText =
             "Нажмите на поле и введите сочетание. Esc — отмена, Backspace — очистить.\n" +
-            "Пресеты 1–9 переключают настройки активной игры; вне игры эти сочетания не перехватываются.";
+            "Пресеты 1–9 работают при активной игре или тесте; «Цветокоррекция» — в любой момент.";
+
+        private const int ColorFieldIndex = 1;
+        private const int PresetFieldOffset = 2;
 
         private readonly AppController _controller;
         private readonly ToolTip _tips = new ToolTip();
-        private readonly HotkeyField[] _fields = new HotkeyField[Limits.PresetSlots + 1];
-        private readonly FlatButton[] _clearButtons = new FlatButton[Limits.PresetSlots + 1];
+        private readonly HotkeyField[] _fields = new HotkeyField[Limits.PresetSlots + PresetFieldOffset];
+        private readonly FlatButton[] _clearButtons = new FlatButton[Limits.PresetSlots + PresetFieldOffset];
         private Label _lblHint;
         private ToggleSwitch _tglAuto;
         private ToggleSwitch _tglAutostart;
@@ -103,6 +106,7 @@ namespace GameTune
         private HotkeyField _capturingField;
 
         public Hotkey ResultQuickHotkey { get; private set; }
+        public Hotkey ResultColorToggleHotkey { get; private set; }
         public List<Hotkey> ResultPresetHotkeys { get; private set; }
         public bool ResultAutoEnabled { get; private set; }
         public bool ResultStartWithWindows { get; private set; }
@@ -111,7 +115,7 @@ namespace GameTune
         {
             _controller = controller;
             Text = "GameTune — настройки";
-            ClientSize = new Size(660, 688);
+            ClientSize = new Size(660, 724);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -164,13 +168,13 @@ namespace GameTune
             rowsPanel.StrokeColor = Theme.Border;
             rowsPanel.CornerRadius = 16;
             rowsPanel.BackColor = Theme.Bg;
-            rowsPanel.Bounds = new Rectangle(24, 92, 612, 372);
+            rowsPanel.Bounds = new Rectangle(24, 92, 612, 408);
             Controls.Add(rowsPanel);
 
             for (int i = 0; i < _fields.Length; i++)
             {
                 int y = 14 + i * 35;
-                string labelText = i == 0 ? "Быстрая панель" : "Пресет " + i.ToString();
+                string labelText = RowLabel(i);
                 Label row = MakeLabel(labelText, Theme.Body, Theme.Text, 16, y, 186, 30, Theme.Panel);
                 rowsPanel.Controls.Add(row);
 
@@ -195,11 +199,11 @@ namespace GameTune
                 rowsPanel.Controls.Add(clear);
             }
 
-            _lblHint = MakeLabel(DefaultHintText, Theme.Small, Theme.TextMuted, 28, 472, 604, 36, Theme.Bg);
+            _lblHint = MakeLabel(DefaultHintText, Theme.Small, Theme.TextMuted, 28, 508, 604, 36, Theme.Bg);
             _lblHint.AutoEllipsis = false;
             Controls.Add(_lblHint);
 
-            Label generalSection = MakeLabel("ОБЩИЕ", Theme.TinyBold, Theme.TextMuted, 26, 518, 300, 16, Theme.Bg);
+            Label generalSection = MakeLabel("ОБЩИЕ", Theme.TinyBold, Theme.TextMuted, 26, 554, 300, 16, Theme.Bg);
             Controls.Add(generalSection);
 
             RoundedPanel generalPanel = new RoundedPanel();
@@ -207,7 +211,7 @@ namespace GameTune
             generalPanel.StrokeColor = Theme.Border;
             generalPanel.CornerRadius = 16;
             generalPanel.BackColor = Theme.Bg;
-            generalPanel.Bounds = new Rectangle(24, 538, 612, 56);
+            generalPanel.Bounds = new Rectangle(24, 574, 612, 56);
             Controls.Add(generalPanel);
 
             Label autoLabel = MakeLabel("Автонастройка профилей", Theme.Body, Theme.Text, 16, 15, 226, 26, Theme.Panel);
@@ -234,7 +238,7 @@ namespace GameTune
             _btnDefaults.Text = "Сбросить сочетания";
             _btnDefaults.Font = Theme.SmallBold;
             _btnDefaults.BackColor = Theme.Bg;
-            _btnDefaults.Bounds = new Rectangle(24, 622, 178, 40);
+            _btnDefaults.Bounds = new Rectangle(24, 658, 178, 40);
             _btnDefaults.Click += OnDefaultsClick;
             Controls.Add(_btnDefaults);
 
@@ -243,7 +247,7 @@ namespace GameTune
             _btnCancel.Text = "Отмена";
             _btnCancel.Font = Theme.SmallBold;
             _btnCancel.BackColor = Theme.Bg;
-            _btnCancel.Bounds = new Rectangle(398, 622, 104, 40);
+            _btnCancel.Bounds = new Rectangle(398, 658, 104, 40);
             _btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(_btnCancel);
 
@@ -252,7 +256,7 @@ namespace GameTune
             _btnSave.Text = "Сохранить";
             _btnSave.Font = Theme.BodyBold;
             _btnSave.BackColor = Theme.Bg;
-            _btnSave.Bounds = new Rectangle(512, 622, 124, 40);
+            _btnSave.Bounds = new Rectangle(512, 658, 124, 40);
             _btnSave.Click += OnSaveClick;
             Controls.Add(_btnSave);
         }
@@ -261,10 +265,11 @@ namespace GameTune
         {
             AppSettings settings = _controller.Settings;
             _fields[0].Value = settings.QuickPanelHotkey;
+            _fields[ColorFieldIndex].Value = settings.ColorToggleHotkey;
             for (int i = 0; i < Limits.PresetSlots; i++)
             {
                 Hotkey h = settings.PresetHotkeys != null && i < settings.PresetHotkeys.Count ? settings.PresetHotkeys[i] : null;
-                _fields[i + 1].Value = h;
+                _fields[i + PresetFieldOffset].Value = h;
             }
             _tglAuto.SetCheckedSilent(settings.AutoEnabled);
             _tglAutostart.SetCheckedSilent(settings.StartWithWindows);
@@ -286,7 +291,9 @@ namespace GameTune
 
         private static string RowLabel(int index)
         {
-            return index == 0 ? "Быстрая панель" : "Пресет " + index.ToString();
+            if (index == 0) return "Быстрая панель";
+            if (index == ColorFieldIndex) return "Цветокоррекция";
+            return "Пресет " + (index - ColorFieldIndex).ToString();
         }
 
         private bool FindConflict(out string message)
@@ -359,8 +366,9 @@ namespace GameTune
         {
             EndCapture();
             _fields[0].Value = Hotkey.DefaultQuickPanel();
+            _fields[ColorFieldIndex].Value = null;
             Hotkey[] defaults = Hotkey.CreateDefaultPresetHotkeys();
-            for (int i = 0; i < defaults.Length; i++) _fields[i + 1].Value = defaults[i];
+            for (int i = 0; i < defaults.Length; i++) _fields[i + PresetFieldOffset].Value = defaults[i];
             UpdateClearButtons();
             SetHint("Стандартные сочетания восстановлены. Нажмите «Сохранить», чтобы применить.", Theme.TextDim);
         }
@@ -376,9 +384,10 @@ namespace GameTune
             }
 
             ResultQuickHotkey = Hotkey.CloneValid(_fields[0].Value);
+            ResultColorToggleHotkey = Hotkey.CloneValid(_fields[ColorFieldIndex].Value);
             ResultPresetHotkeys = new List<Hotkey>();
             for (int i = 0; i < Limits.PresetSlots; i++)
-                ResultPresetHotkeys.Add(Hotkey.CloneValid(_fields[i + 1].Value));
+                ResultPresetHotkeys.Add(Hotkey.CloneValid(_fields[i + PresetFieldOffset].Value));
             ResultAutoEnabled = _tglAuto.Checked;
             ResultStartWithWindows = _tglAutostart.Checked;
             DialogResult = DialogResult.OK;

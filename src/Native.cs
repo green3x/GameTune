@@ -17,6 +17,7 @@ namespace GameTune
         public const uint MOD_SHIFT = 0x0004;
         public const uint MOD_NOREPEAT = 0x4000;
         public const int HOTKEY_QUICK_PANEL = 0x4754;
+        public const int HOTKEY_COLOR_TOGGLE = 0x4755;
         public const int HOTKEY_PRESET_BASE = 0x4760;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

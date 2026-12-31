@@ -33,6 +33,29 @@ namespace GameTune
             _controller.NotifyProfileEdited(SelectedProfile, true);
         }
 
+        private void OnValueBoxCommitted(object sender, EventArgs e)
+        {
+            if (_syncing || SelectedProfile == null) return;
+            NumericValueBox box = sender as NumericValueBox;
+            if (box == null) return;
+            MonitorInfo mon = GetSelectedMonitor();
+            if (mon == null) return;
+            MonitorSetting setting = _controller.GetMonitorSetting(SelectedProfile, mon);
+            if (setting == null || !setting.Enabled) return;
+            int index = box.Tag is int ? (int)box.Tag : -1;
+            switch (index)
+            {
+                case IndexBrightness: setting.Brightness = box.Value; break;
+                case IndexContrast: setting.Contrast = box.Value; break;
+                case IndexGamma: setting.Gamma = box.Value; break;
+                case IndexTemperature: setting.Temperature = box.Value; break;
+                case IndexVibrance: setting.Vibrance = box.Value; break;
+                default: return;
+            }
+            _sliders[index].SetValueSilent(box.Value);
+            _controller.NotifyProfileEdited(SelectedProfile, true);
+        }
+
         private void OnMonitorEnabledToggleChanged(object sender, EventArgs e)
         {
             if (_syncing || SelectedProfile == null) return;
@@ -307,7 +330,7 @@ namespace GameTune
                 bool auto = dialog.ResultAutoEnabled;
                 bool autostart = dialog.ResultStartWithWindows;
 
-                _controller.SetGlobalHotkeys(dialog.ResultQuickHotkey, dialog.ResultPresetHotkeys);
+                _controller.SetGlobalHotkeys(dialog.ResultQuickHotkey, dialog.ResultColorToggleHotkey, dialog.ResultPresetHotkeys);
                 if (_controller.Settings.AutoEnabled != auto) _controller.SetAutoEnabled(auto);
                 if (_controller.Settings.StartWithWindows != autostart)
                 {
@@ -346,6 +369,13 @@ namespace GameTune
             {
                 _hotkeyRegistered = TryRegisterHotkey(Native.HOTKEY_QUICK_PANEL, quick);
                 if (!_hotkeyRegistered) failures.Add("Быстрая панель — " + quick.ToDisplayString());
+            }
+
+            Hotkey color = _controller.Settings.ColorToggleHotkey;
+            if (color != null && color.IsValid)
+            {
+                _colorHotkeyRegistered = TryRegisterHotkey(Native.HOTKEY_COLOR_TOGGLE, color);
+                if (!_colorHotkeyRegistered) failures.Add("Цветокоррекция — " + color.ToDisplayString());
             }
 
             if (_controller.EffectiveProfile != null)
@@ -420,6 +450,11 @@ namespace GameTune
                 try { Native.UnregisterHotKey(Handle, Native.HOTKEY_QUICK_PANEL); } catch { }
             }
             _hotkeyRegistered = false;
+            if (_colorHotkeyRegistered && IsHandleCreated)
+            {
+                try { Native.UnregisterHotKey(Handle, Native.HOTKEY_COLOR_TOGGLE); } catch { }
+            }
+            _colorHotkeyRegistered = false;
             UnregisterPresetHotkeys();
         }
 
@@ -448,6 +483,10 @@ namespace GameTune
             _trayAuto = new ToolStripMenuItem("Автонастройка");
             _trayAuto.Click += delegate { _controller.SetAutoEnabled(!_controller.Settings.AutoEnabled); };
             _trayMenu.Items.Add(_trayAuto);
+
+            _trayColor = new ToolStripMenuItem("Цветокоррекция");
+            _trayColor.Click += delegate { _controller.ToggleColorEnabled(); };
+            _trayMenu.Items.Add(_trayColor);
 
             _trayQuick = new ToolStripMenuItem("Быстрая панель");
             _trayQuick.Click += delegate { ToggleQuickPanel(); };
@@ -503,6 +542,11 @@ namespace GameTune
                 if (id == Native.HOTKEY_QUICK_PANEL)
                 {
                     ToggleQuickPanel();
+                    return;
+                }
+                if (id == Native.HOTKEY_COLOR_TOGGLE)
+                {
+                    _controller.ToggleColorEnabled();
                     return;
                 }
                 int slot = id - Native.HOTKEY_PRESET_BASE;

@@ -56,17 +56,19 @@ namespace GameTune
         private Label _lblInfoTitle;
         private Label _lblInfoDetail;
         private readonly Label[] _rowLabels = new Label[5];
-        private readonly Label[] _valueLabels = new Label[5];
+        private readonly NumericValueBox[] _valueBoxes = new NumericValueBox[5];
         private readonly ModernSlider[] _sliders = new ModernSlider[5];
 
         private NotifyIcon _tray;
         private ToolStripMenuItem _trayAuto;
+        private ToolStripMenuItem _trayColor;
         private ToolStripMenuItem _trayQuick;
         private ToolStripMenuItem _traySettings;
         private Icon _appIcon;
         private bool _allowExit;
         private bool _trayBalloonShown;
         private bool _hotkeyRegistered;
+        private bool _colorHotkeyRegistered;
         private readonly bool[] _presetHotkeyRegistered = new bool[Limits.PresetSlots];
         private bool _presetHotkeysActive;
         private bool _syncing;

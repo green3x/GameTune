@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -413,7 +415,8 @@ namespace GameTune
     }
 
     /// <summary>
-    /// Horizontal strip of chips with dark arrow buttons instead of a native scrollbar.
+    /// Horizontal strip of chips shown page by page: only whole chips are displayed,
+    /// arrows switch pages instead of clipping chips at the edges or using a native scrollbar.
     /// Add chips to Flow, then call UpdateLayout(selectedIndex).
     /// </summary>
     public class ChipStrip : Control
@@ -424,10 +427,13 @@ namespace GameTune
         private readonly FlowLayoutPanel _flow;
         private readonly FlatButton _btnLeft;
         private readonly FlatButton _btnRight;
-        private int _offset;
+        private int _page;
+        private int _pageCount = 1;
         private int _selectedIndex = -1;
 
         public FlowLayoutPanel Flow { get { return _flow; } }
+        public int PageIndex { get { return _page; } }
+        public int PageCount { get { return _pageCount; } }
 
         public ChipStrip()
         {
@@ -453,10 +459,10 @@ namespace GameTune
             _flow.TabStop = false;
             _viewport.Controls.Add(_flow);
 
-            _btnLeft = MakeArrow("‹");
-            _btnLeft.Click += delegate { ScrollBy(-150); };
-            _btnRight = MakeArrow("›");
-            _btnRight.Click += delegate { ScrollBy(150); };
+            _btnLeft = MakeArrow("‹", "Предыдущие пресеты");
+            _btnLeft.Click += delegate { ChangePage(-1); };
+            _btnRight = MakeArrow("›", "Следующие пресеты");
+            _btnRight.Click += delegate { ChangePage(1); };
             _btnLeft.Visible = false;
             _btnRight.Visible = false;
 
@@ -467,7 +473,7 @@ namespace GameTune
             _btnRight.BringToFront();
         }
 
-        private FlatButton MakeArrow(string text)
+        private FlatButton MakeArrow(string text, string tooltip)
         {
             FlatButton b = new FlatButton();
             b.Kind = ButtonKind.Ghost;
@@ -476,6 +482,9 @@ namespace GameTune
             b.BackColor = Theme.Panel;
             b.Size = new Size(ArrowWidth, 32);
             b.TabStop = false;
+            ToolTip tip = new ToolTip();
+            tip.SetToolTip(b, tooltip);
+            b.Disposed += delegate { try { tip.Dispose(); } catch { } };
             return b;
         }
 
@@ -489,7 +498,8 @@ namespace GameTune
                 c.Dispose();
             }
             _flow.ResumeLayout();
-            _offset = 0;
+            _page = 0;
+            _pageCount = 1;
             _selectedIndex = -1;
         }
 
@@ -504,79 +514,571 @@ namespace GameTune
         public void UpdateLayout(int selectedIndex)
         {
             _selectedIndex = selectedIndex;
-            if (Width <= 0) return;
-
-            int content = 0;
-            for (int i = 0; i < _flow.Controls.Count; i++)
-            {
-                Control c = _flow.Controls[i];
-                if (c.Visible) content += c.Width + c.Margin.Horizontal;
-            }
-
-            bool overflow = content > Width;
-            _btnLeft.Visible = overflow;
-            _btnRight.Visible = overflow;
-            int viewLeft = overflow ? ArrowWidth + 2 : 0;
-            int viewWidth = Math.Max(10, Width - (overflow ? (ArrowWidth + 2) * 2 : 0));
-
-            if (selectedIndex >= 0 && selectedIndex < _flow.Controls.Count)
-            {
-                int selLeft = 0;
-                for (int i = 0; i < selectedIndex; i++)
-                {
-                    Control c = _flow.Controls[i];
-                    if (c.Visible) selLeft += c.Width + c.Margin.Horizontal;
-                }
-                Control sel = _flow.Controls[selectedIndex];
-                int selRight = selLeft + sel.Width;
-                if (selLeft < _offset) _offset = selLeft;
-                else if (selRight > _offset + viewWidth) _offset = selRight - viewWidth;
-            }
-
-            int maxOffset = Math.Max(0, content - viewWidth);
-            if (_offset < 0) _offset = 0;
-            if (_offset > maxOffset) _offset = maxOffset;
-
-            _viewport.Bounds = new Rectangle(viewLeft, 0, viewWidth, 32);
-            _flow.Location = new Point(-_offset, 0);
-            _flow.Size = new Size(Math.Max(10, content), 32);
-            _btnLeft.Bounds = new Rectangle(0, 0, ArrowWidth, 32);
-            _btnRight.Bounds = new Rectangle(Width - ArrowWidth, 0, ArrowWidth, 32);
-            _btnLeft.Enabled = overflow && _offset > 0;
-            _btnRight.Enabled = overflow && _offset < maxOffset;
+            LayoutPages(true);
         }
 
-        private void ScrollBy(int delta)
+        private int MeasureContent()
         {
-            if (Width <= 0) return;
             int content = 0;
+            int visibleCount = 0;
             for (int i = 0; i < _flow.Controls.Count; i++)
             {
-                Control c = _flow.Controls[i];
-                if (c.Visible) content += c.Width + c.Margin.Horizontal;
+                content += _flow.Controls[i].Width;
+                visibleCount++;
             }
-            bool overflow = content > Width;
-            if (!overflow) return;
+            if (visibleCount > 1) content += ChipGap * (visibleCount - 1);
+            return content;
+        }
+
+        private void LayoutPages(bool snapToSelected)
+        {
+            if (Width <= 0) return;
+            int count = _flow.Controls.Count;
+            _btnLeft.Bounds = new Rectangle(0, 0, ArrowWidth, 32);
+            _btnRight.Bounds = new Rectangle(Width - ArrowWidth, 0, ArrowWidth, 32);
+            if (count == 0)
+            {
+                _page = 0;
+                _pageCount = 1;
+                _btnLeft.Visible = false;
+                _btnRight.Visible = false;
+                _viewport.Bounds = new Rectangle(0, 0, Width, 32);
+                _flow.Bounds = new Rectangle(0, 0, Math.Max(10, Width), 32);
+                return;
+            }
+
+            int content = MeasureContent();
+            if (content <= Width)
+            {
+                _page = 0;
+                _pageCount = 1;
+                _btnLeft.Visible = false;
+                _btnRight.Visible = false;
+                _viewport.Bounds = new Rectangle(0, 0, Width, 32);
+                for (int i = 0; i < count; i++) _flow.Controls[i].Visible = true;
+                _flow.Bounds = new Rectangle(0, 0, Math.Max(10, Width), 32);
+                _flow.PerformLayout();
+                return;
+            }
+
+            int viewLeft = ArrowWidth + 2;
             int viewWidth = Math.Max(10, Width - (ArrowWidth + 2) * 2);
-            int maxOffset = Math.Max(0, content - viewWidth);
-            _offset += delta;
-            if (_offset < 0) _offset = 0;
-            if (_offset > maxOffset) _offset = maxOffset;
-            _flow.Left = -_offset;
-            _btnLeft.Enabled = _offset > 0;
-            _btnRight.Enabled = _offset < maxOffset;
+
+            // Split chips into pages of whole chips that fully fit into the viewport.
+            List<int> starts = new List<int>();
+            List<int> ends = new List<int>();
+            int index = 0;
+            while (index < count)
+            {
+                int start = index;
+                int used = 0;
+                while (index < count)
+                {
+                    int w = _flow.Controls[index].Width + (index > start ? ChipGap : 0);
+                    if (index > start && used + w > viewWidth) break;
+                    used += w;
+                    index++;
+                }
+                starts.Add(start);
+                ends.Add(index);
+            }
+
+            _pageCount = starts.Count;
+            if (snapToSelected && _selectedIndex >= 0)
+            {
+                for (int p = 0; p < _pageCount; p++)
+                {
+                    if (_selectedIndex >= starts[p] && _selectedIndex < ends[p]) { _page = p; break; }
+                }
+            }
+            if (_page < 0) _page = 0;
+            if (_page >= _pageCount) _page = _pageCount - 1;
+
+            int first = starts[_page];
+            int last = ends[_page];
+            _btnLeft.Visible = true;
+            _btnRight.Visible = true;
+            _viewport.Bounds = new Rectangle(viewLeft, 0, viewWidth, 32);
+            for (int i = 0; i < count; i++)
+                _flow.Controls[i].Visible = (i >= first && i < last);
+            _flow.Bounds = new Rectangle(0, 0, viewWidth, 32);
+            _flow.PerformLayout();
+            _btnLeft.Enabled = _page > 0;
+            _btnRight.Enabled = _page < _pageCount - 1;
+        }
+
+        private void ChangePage(int delta)
+        {
+            if (Width <= 0) return;
+            _page += delta;
+            LayoutPages(false);
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            UpdateLayout(_selectedIndex);
+            LayoutPages(false);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            ScrollBy(e.Delta > 0 ? -120 : 120);
+            ChangePage(e.Delta > 0 ? -1 : 1);
+        }
+    }
+
+    public enum SliderValueKind
+    {
+        Signed,
+        Gamma,
+        Percent
+    }
+
+    /// <summary>
+    /// Compact editable numeric field shown next to a slider.
+    /// Click and type a value; Enter or focus loss commits, Esc cancels, Up/Down steps by 1.
+    /// </summary>
+    public class NumericValueBox : Control
+    {
+        private const TextFormatFlags RightMiddle = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+        private int _minimum = 0;
+        private int _maximum = 100;
+        private int _defaultValue = 0;
+        private int _value = 0;
+        private SliderValueKind _kind = SliderValueKind.Signed;
+        private string _placeholder;
+        private bool _editing;
+        private bool _selectAll;
+        private bool _invalid;
+        private bool _hover;
+        private string _buffer = "";
+
+        public event EventHandler ValueCommitted;
+
+        public NumericValueBox()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            BackColor = Theme.Panel;
+            Font = Theme.Value;
+            Height = 26;
+            TabStop = true;
+            Cursor = Cursors.IBeam;
+        }
+
+        public int Minimum
+        {
+            get { return _minimum; }
+            set { _minimum = value; _value = Clamp(_value); _defaultValue = Clamp(_defaultValue); Invalidate(); }
+        }
+
+        public int Maximum
+        {
+            get { return _maximum; }
+            set { _maximum = value; _value = Clamp(_value); _defaultValue = Clamp(_defaultValue); Invalidate(); }
+        }
+
+        public int DefaultValue
+        {
+            get { return _defaultValue; }
+            set { _defaultValue = Clamp(value); Invalidate(); }
+        }
+
+        public SliderValueKind Kind
+        {
+            get { return _kind; }
+            set { _kind = value; Invalidate(); }
+        }
+
+        public int Value { get { return _value; } }
+        public bool IsEditing { get { return _editing; } }
+        public bool IsPlaceholder { get { return _placeholder != null; } }
+        public string PlaceholderText { get { return _placeholder; } }
+
+        public string DisplayText
+        {
+            get
+            {
+                if (_placeholder != null) return _placeholder;
+                if (_editing) return _buffer;
+                return FormatValue(_value);
+            }
+        }
+
+        private int Clamp(int value)
+        {
+            int lo = Math.Min(_minimum, _maximum);
+            int hi = Math.Max(_minimum, _maximum);
+            if (value < lo) return lo;
+            if (value > hi) return hi;
+            return value;
+        }
+
+        public void SetValueSilent(int value)
+        {
+            _value = Clamp(value);
+            _invalid = false;
+            if (!_editing) _buffer = "";
+            Invalidate();
+        }
+
+        public void SetPlaceholder(string text)
+        {
+            _placeholder = text ?? "";
+            _editing = false;
+            _selectAll = false;
+            _invalid = false;
+            Invalidate();
+        }
+
+        public void ClearPlaceholder()
+        {
+            if (_placeholder == null) return;
+            _placeholder = null;
+            Invalidate();
+        }
+
+        public string FormatValue(int value)
+        {
+            switch (_kind)
+            {
+                case SliderValueKind.Gamma:
+                    return (value / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
+                case SliderValueKind.Percent:
+                    return value > 0 ? "+" + value.ToString() + "%" : value.ToString() + "%";
+                default:
+                    return value > 0 ? "+" + value.ToString() : value.ToString();
+            }
+        }
+
+        private string GetEditText(int value)
+        {
+            if (_kind == SliderValueKind.Gamma) return (value / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
+            return value.ToString();
+        }
+
+        private bool TryParseBuffer(out int parsed)
+        {
+            parsed = _value;
+            string text = (_buffer ?? "").Trim();
+            if (text.Length == 0) return false;
+
+            if (_kind == SliderValueKind.Gamma)
+            {
+                text = text.Replace(',', '.');
+                double d;
+                if (!double.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out d)) return false;
+                if (double.IsNaN(d) || double.IsInfinity(d)) return false;
+                // Accept both displayed fractions (0.50..2.00) and raw hundredths (50..300).
+                int raw = (d >= 50.0 && d <= 300.0) ? (int)Math.Round(d) : (int)Math.Round(d * 100.0);
+                parsed = Clamp(raw);
+                return true;
+            }
+
+            if (_kind == SliderValueKind.Percent)
+            {
+                if (text.EndsWith("%")) text = text.Substring(0, text.Length - 1).Trim();
+                if (text.StartsWith("+")) text = text.Substring(1);
+            }
+            int value;
+            if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value)) return false;
+            parsed = Clamp(value);
+            return true;
+        }
+
+        public void BeginEdit()
+        {
+            if (!Enabled || _placeholder != null || _editing) return;
+            Focus();
+            _editing = true;
+            _invalid = false;
+            _selectAll = true;
+            _buffer = GetEditText(_value);
+            Invalidate();
+        }
+
+        private void CancelEdit()
+        {
+            _editing = false;
+            _selectAll = false;
+            _invalid = false;
+            _buffer = "";
+            Invalidate();
+        }
+
+        private void RaiseCommitted()
+        {
+            EventHandler h = ValueCommitted;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+
+        private void CommitFromEnter()
+        {
+            if (!_editing) return;
+            int parsed;
+            if (!TryParseBuffer(out parsed))
+            {
+                _invalid = true;
+                _selectAll = false;
+                Invalidate();
+                return;
+            }
+            bool changed = parsed != _value;
+            _value = parsed;
+            _editing = false;
+            _selectAll = false;
+            _invalid = false;
+            _buffer = "";
+            Invalidate();
+            if (changed) RaiseCommitted();
+        }
+
+        private void CommitOnBlur()
+        {
+            if (!_editing) return;
+            int parsed;
+            bool valid = TryParseBuffer(out parsed);
+            bool changed = valid && parsed != _value;
+            if (valid) _value = parsed;
+            _editing = false;
+            _selectAll = false;
+            _invalid = false;
+            _buffer = "";
+            Invalidate();
+            if (changed) RaiseCommitted();
+        }
+
+        private void Adjust(int delta)
+        {
+            if (!Enabled || _placeholder != null) return;
+            int next = Clamp(_value + delta);
+            if (next == _value) return;
+            _value = next;
+            Invalidate();
+            RaiseCommitted();
+        }
+
+        private void AdjustInEdit(int delta)
+        {
+            int current;
+            if (!TryParseBuffer(out current)) current = _value;
+            _buffer = GetEditText(Clamp(current + delta));
+            _selectAll = false;
+            _invalid = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || !Enabled || _placeholder != null) return;
+            Focus();
+            if (_editing)
+            {
+                _selectAll = true;
+                _invalid = false;
+                Invalidate();
+            }
+            else
+            {
+                BeginEdit();
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            CommitOnBlur();
+            Invalidate();
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            if (!Enabled) { _editing = false; _selectAll = false; _invalid = false; _buffer = ""; }
+            Invalidate();
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys code = keyData & Keys.KeyCode;
+            if (code == Keys.Up || code == Keys.Down || code == Keys.Left || code == Keys.Right || code == Keys.Home || code == Keys.End)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!Enabled || _placeholder != null) return;
+
+            if (!_editing)
+            {
+                if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+                {
+                    Adjust(e.KeyCode == Keys.Up ? 1 : -1);
+                    e.Handled = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.Back || e.KeyCode == Keys.Delete)
+                {
+                    BeginEdit();
+                    _buffer = "";
+                    _selectAll = false;
+                    Invalidate();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+                {
+                    BeginEdit();
+                    e.Handled = true;
+                    return;
+                }
+                return;
+            }
+
+            switch (e.KeyCode)
+            {
+                case Keys.Enter:
+                    CommitFromEnter();
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    break;
+                case Keys.Escape:
+                    CancelEdit();
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    break;
+                case Keys.Back:
+                    if (_selectAll) { _buffer = ""; _selectAll = false; }
+                    else if (_buffer.Length > 0) _buffer = _buffer.Substring(0, _buffer.Length - 1);
+                    _invalid = false;
+                    Invalidate();
+                    e.Handled = true;
+                    break;
+                case Keys.Delete:
+                    _buffer = "";
+                    _selectAll = false;
+                    _invalid = false;
+                    Invalidate();
+                    e.Handled = true;
+                    break;
+                case Keys.Up:
+                    AdjustInEdit(1);
+                    e.Handled = true;
+                    break;
+                case Keys.Down:
+                    AdjustInEdit(-1);
+                    e.Handled = true;
+                    break;
+            }
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (!Enabled || _placeholder != null) return;
+            char c = e.KeyChar;
+            bool allowed = char.IsDigit(c) || c == '+' || c == '-' || c == '.' || c == ',' || c == '%';
+            if (!_editing)
+            {
+                if (!allowed) return;
+                BeginEdit();
+                _buffer = "";
+                _selectAll = false;
+                _buffer = c.ToString();
+                _invalid = false;
+                Invalidate();
+                e.Handled = true;
+                return;
+            }
+            if (allowed)
+            {
+                if (_selectAll) { _buffer = ""; _selectAll = false; }
+                if (_buffer.Length < 8) _buffer += c;
+                _invalid = false;
+                Invalidate();
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!Enabled || _placeholder != null || !Focused || _editing) return;
+            Adjust(e.Delta > 0 ? 1 : -1);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(BackColor);
+            Theme.Configure(g);
+            if (Width <= 4 || Height <= 4) return;
+
+            bool hasPlaceholder = _placeholder != null;
+            if (!hasPlaceholder)
+            {
+                RectangleF r = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
+                Color fill = _editing ? Theme.PanelAlt : (_hover && Enabled ? Theme.PanelHover : Theme.PanelAlt);
+                Color border;
+                if (!Enabled) border = Theme.BorderSoft;
+                else if (_invalid) border = Theme.Danger;
+                else if (_editing || Focused) border = Theme.Accent;
+                else border = _hover ? Color.FromArgb(56, 74, 98) : Theme.Border;
+                Theme.DrawRounded(g, r, 8f, fill, border, _editing ? 1.5f : 1f);
+            }
+
+            string text;
+            Color color;
+            if (hasPlaceholder)
+            {
+                text = _placeholder;
+                color = Theme.TextMuted;
+            }
+            else if (_editing)
+            {
+                text = _buffer;
+                color = _invalid ? Theme.Danger : Theme.Text;
+            }
+            else
+            {
+                text = FormatValue(_value);
+                if (!Enabled) color = Theme.TextMuted;
+                else color = _value == _defaultValue ? Theme.TextDim : Theme.Accent;
+            }
+
+            if (_editing)
+            {
+                Size measured = TextRenderer.MeasureText(g, text, Font, new Size(1000, 100), TextFormatFlags.NoPadding);
+                int textW = text.Length == 0 ? 0 : measured.Width;
+                int x = Width - 9 - textW;
+                if (x < 5) x = 5;
+                if (_selectAll && text.Length > 0)
+                {
+                    using (SolidBrush brush = new SolidBrush(Theme.AccentSoft))
+                    {
+                        int top = (Height - Font.Height) / 2 - 1;
+                        g.FillRectangle(brush, x - 2, top, textW + 4, Font.Height + 2);
+                    }
+                }
+                TextRenderer.DrawText(g, text, Font, new Rectangle(x, 0, textW + 6, Height), color,
+                    TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                int caretX = x + textW + 1;
+                if (caretX > Width - 3) caretX = Width - 3;
+                using (Pen pen = new Pen(Theme.Accent, 1.5f))
+                    g.DrawLine(pen, caretX, (Height - 14) / 2, caretX, (Height + 14) / 2);
+            }
+            else
+            {
+                Rectangle textRect = new Rectangle(6, 0, Width - 14, Height);
+                TextRenderer.DrawText(g, text, Font, textRect, color, RightMiddle);
+            }
         }
     }
 
