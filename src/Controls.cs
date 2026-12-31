@@ -412,6 +412,174 @@ namespace GameTune
         }
     }
 
+    /// <summary>
+    /// Horizontal strip of chips with dark arrow buttons instead of a native scrollbar.
+    /// Add chips to Flow, then call UpdateLayout(selectedIndex).
+    /// </summary>
+    public class ChipStrip : Control
+    {
+        private const int ArrowWidth = 28;
+        private const int ChipGap = 6;
+        private readonly Panel _viewport;
+        private readonly FlowLayoutPanel _flow;
+        private readonly FlatButton _btnLeft;
+        private readonly FlatButton _btnRight;
+        private int _offset;
+        private int _selectedIndex = -1;
+
+        public FlowLayoutPanel Flow { get { return _flow; } }
+
+        public ChipStrip()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Panel;
+            Height = 32;
+
+            _viewport = new Panel();
+            _viewport.BackColor = Theme.Panel;
+            _viewport.Location = new Point(0, 0);
+            _viewport.Size = new Size(10, 32);
+            _viewport.Margin = new Padding(0);
+
+            _flow = new FlowLayoutPanel();
+            _flow.FlowDirection = FlowDirection.LeftToRight;
+            _flow.WrapContents = false;
+            _flow.AutoScroll = false;
+            _flow.BackColor = Theme.Panel;
+            _flow.Location = new Point(0, 0);
+            _flow.Size = new Size(10, 32);
+            _flow.Padding = new Padding(0);
+            _flow.Margin = new Padding(0);
+            _flow.TabStop = false;
+            _viewport.Controls.Add(_flow);
+
+            _btnLeft = MakeArrow("‹");
+            _btnLeft.Click += delegate { ScrollBy(-150); };
+            _btnRight = MakeArrow("›");
+            _btnRight.Click += delegate { ScrollBy(150); };
+            _btnLeft.Visible = false;
+            _btnRight.Visible = false;
+
+            Controls.Add(_viewport);
+            Controls.Add(_btnLeft);
+            Controls.Add(_btnRight);
+            _btnLeft.BringToFront();
+            _btnRight.BringToFront();
+        }
+
+        private FlatButton MakeArrow(string text)
+        {
+            FlatButton b = new FlatButton();
+            b.Kind = ButtonKind.Ghost;
+            b.Text = text;
+            b.Font = Theme.H3;
+            b.BackColor = Theme.Panel;
+            b.Size = new Size(ArrowWidth, 32);
+            b.TabStop = false;
+            return b;
+        }
+
+        public void ClearChips()
+        {
+            _flow.SuspendLayout();
+            while (_flow.Controls.Count > 0)
+            {
+                Control c = _flow.Controls[0];
+                _flow.Controls.RemoveAt(0);
+                c.Dispose();
+            }
+            _flow.ResumeLayout();
+            _offset = 0;
+            _selectedIndex = -1;
+        }
+
+        public void AddChip(Control chip)
+        {
+            if (chip == null) return;
+            chip.Margin = new Padding(0, 0, ChipGap, 0);
+            chip.Height = 30;
+            _flow.Controls.Add(chip);
+        }
+
+        public void UpdateLayout(int selectedIndex)
+        {
+            _selectedIndex = selectedIndex;
+            if (Width <= 0) return;
+
+            int content = 0;
+            for (int i = 0; i < _flow.Controls.Count; i++)
+            {
+                Control c = _flow.Controls[i];
+                if (c.Visible) content += c.Width + c.Margin.Horizontal;
+            }
+
+            bool overflow = content > Width;
+            _btnLeft.Visible = overflow;
+            _btnRight.Visible = overflow;
+            int viewLeft = overflow ? ArrowWidth + 2 : 0;
+            int viewWidth = Math.Max(10, Width - (overflow ? (ArrowWidth + 2) * 2 : 0));
+
+            if (selectedIndex >= 0 && selectedIndex < _flow.Controls.Count)
+            {
+                int selLeft = 0;
+                for (int i = 0; i < selectedIndex; i++)
+                {
+                    Control c = _flow.Controls[i];
+                    if (c.Visible) selLeft += c.Width + c.Margin.Horizontal;
+                }
+                Control sel = _flow.Controls[selectedIndex];
+                int selRight = selLeft + sel.Width;
+                if (selLeft < _offset) _offset = selLeft;
+                else if (selRight > _offset + viewWidth) _offset = selRight - viewWidth;
+            }
+
+            int maxOffset = Math.Max(0, content - viewWidth);
+            if (_offset < 0) _offset = 0;
+            if (_offset > maxOffset) _offset = maxOffset;
+
+            _viewport.Bounds = new Rectangle(viewLeft, 0, viewWidth, 32);
+            _flow.Location = new Point(-_offset, 0);
+            _flow.Size = new Size(Math.Max(10, content), 32);
+            _btnLeft.Bounds = new Rectangle(0, 0, ArrowWidth, 32);
+            _btnRight.Bounds = new Rectangle(Width - ArrowWidth, 0, ArrowWidth, 32);
+            _btnLeft.Enabled = overflow && _offset > 0;
+            _btnRight.Enabled = overflow && _offset < maxOffset;
+        }
+
+        private void ScrollBy(int delta)
+        {
+            if (Width <= 0) return;
+            int content = 0;
+            for (int i = 0; i < _flow.Controls.Count; i++)
+            {
+                Control c = _flow.Controls[i];
+                if (c.Visible) content += c.Width + c.Margin.Horizontal;
+            }
+            bool overflow = content > Width;
+            if (!overflow) return;
+            int viewWidth = Math.Max(10, Width - (ArrowWidth + 2) * 2);
+            int maxOffset = Math.Max(0, content - viewWidth);
+            _offset += delta;
+            if (_offset < 0) _offset = 0;
+            if (_offset > maxOffset) _offset = maxOffset;
+            _flow.Left = -_offset;
+            _btnLeft.Enabled = _offset > 0;
+            _btnRight.Enabled = _offset < maxOffset;
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateLayout(_selectedIndex);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollBy(e.Delta > 0 ? -120 : 120);
+        }
+    }
+
     public class ToggleSwitch : Control
     {
         private bool _checked;

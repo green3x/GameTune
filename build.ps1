@@ -20,9 +20,9 @@ if (-not (Test-Path $csc)) {
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 $files = @(
-    "Models.cs", "Native.cs", "NvapiDvc.cs", "DisplayEngine.cs", "DisplayBackupStore.cs",
+    "Models.cs", "Hotkeys.cs", "Native.cs", "NvapiDvc.cs", "DisplayEngine.cs", "DisplayBackupStore.cs",
     "SettingsStore.cs", "AutostartManager.cs", "AppController.cs", "Theme.cs", "Controls.cs", "Cards.cs",
-    "MainForm.cs", "MainForm.Parts.cs", "MainForm.Events.cs", "QuickPanelForm.cs", "Program.cs"
+    "MainForm.cs", "MainForm.Parts.cs", "MainForm.Events.cs", "QuickPanelForm.cs", "SettingsForm.cs", "Program.cs"
 ) | ForEach-Object { Join-Path $src $_ }
 
 $refs = @(
@@ -30,7 +30,7 @@ $refs = @(
 ) | ForEach-Object { "/r:" + $_ }
 
 $argsList = @(
-    "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/debug-",
+    "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/debug-", "/codepage:65001",
     ("/out:" + $out),
     ("/win32icon:" + (Join-Path $assets "app.ico")),
     ("/win32manifest:" + (Join-Path $assets "app.manifest"))

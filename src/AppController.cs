@@ -27,6 +27,20 @@ namespace GameTune
             get { return ActiveGameProfile ?? PreviewProfile; }
         }
 
+        public ProfilePreset SelectedPreset
+        {
+            get { return SelectedProfile == null ? null : SelectedProfile.ActivePreset; }
+        }
+
+        public ProfilePreset EffectivePreset
+        {
+            get
+            {
+                Profile profile = EffectiveProfile;
+                return profile == null ? null : profile.ActivePreset;
+            }
+        }
+
         public event EventHandler ProfilesListChanged;
         public event EventHandler SelectionChanged;
         public event EventHandler<ProfileEventArgs> ProfileEdited;
@@ -53,8 +67,8 @@ namespace GameTune
             else
                 Settings = loaded;
 
-            EnsureMonitorSettings();
             Settings.Normalize();
+            EnsureMonitorSettings();
             SelectedProfile = Settings.FindProfile(Settings.SelectedProfileId);
             if (SelectedProfile == null && Settings.Profiles.Count > 0)
             {
@@ -95,8 +109,12 @@ namespace GameTune
             for (int p = 0; p < Settings.Profiles.Count; p++)
             {
                 Profile profile = Settings.Profiles[p];
-                for (int m = 0; m < Engine.Monitors.Count; m++)
-                    profile.GetOrCreateMonitor(Engine.Monitors[m]);
+                for (int s = 0; s < profile.Presets.Count; s++)
+                {
+                    ProfilePreset preset = profile.Presets[s];
+                    for (int m = 0; m < Engine.Monitors.Count; m++)
+                        preset.GetOrCreateMonitor(Engine.Monitors[m]);
+                }
             }
         }
 
@@ -358,19 +376,137 @@ namespace GameTune
             RaiseStateChanged();
         }
 
-        public Profile AddProfile()
+        // ------------------------------------------------------------------
+        // Presets inside a game profile
+        // ------------------------------------------------------------------
+
+        public ProfilePreset AddPreset(Profile profile)
+        {
+            if (profile == null) return null;
+            if (profile.Presets.Count >= Limits.MaxPresetsPerProfile) return null;
+            ProfilePreset source = profile.ActivePreset;
+            ProfilePreset preset = source != null ? source.Clone() : new ProfilePreset();
+            preset.Id = Guid.NewGuid().ToString("N");
+            preset.Name = MakeUniquePresetName(profile);
+            if (preset.Monitors == null) preset.Monitors = new List<MonitorSetting>();
+            for (int m = 0; m < Engine.Monitors.Count; m++)
+                preset.GetOrCreateMonitor(Engine.Monitors[m]);
+            profile.Presets.Add(preset);
+            profile.ActivePresetId = preset.Id;
+            if (EffectiveProfile == profile) ReapplyEffective();
+            SaveNow();
+            if (profile == SelectedProfile) RaiseSelectionChanged();
+            RaiseProfileEdited(profile);
+            RaiseStateChanged();
+            return preset;
+        }
+
+        public bool DeletePreset(Profile profile, ProfilePreset preset)
+        {
+            if (profile == null || preset == null) return false;
+            if (profile.Presets.Count <= 1) return false;
+            int index = profile.Presets.IndexOf(preset);
+            if (index < 0) return false;
+            bool wasActive = string.Equals(profile.ActivePresetId, preset.Id, StringComparison.Ordinal)
+                || profile.ActivePreset == preset;
+            profile.Presets.RemoveAt(index);
+            if (wasActive)
+            {
+                if (index >= profile.Presets.Count) index = profile.Presets.Count - 1;
+                profile.ActivePresetId = profile.Presets[index].Id;
+            }
+            if (wasActive && EffectiveProfile == profile) ReapplyEffective();
+            SaveNow();
+            if (profile == SelectedProfile) RaiseSelectionChanged();
+            RaiseProfileEdited(profile);
+            RaiseStateChanged();
+            return true;
+        }
+
+        public bool RenamePreset(Profile profile, ProfilePreset preset, string newName)
+        {
+            if (profile == null || preset == null) return false;
+            string name = (newName ?? "").Trim();
+            if (name.Length == 0) return false;
+            if (preset.Name == name) return true;
+            preset.Name = name;
+            SaveDebounced();
+            RaiseProfileEdited(profile);
+            RaiseStateChanged();
+            return true;
+        }
+
+        public bool SetActivePreset(Profile profile, string presetId)
+        {
+            if (profile == null) return false;
+            ProfilePreset preset = profile.FindPreset(presetId);
+            if (preset == null) return false;
+            if (string.Equals(profile.ActivePresetId, preset.Id, StringComparison.Ordinal)) return false;
+            profile.ActivePresetId = preset.Id;
+            if (EffectiveProfile == profile) ReapplyEffective();
+            SaveNow();
+            if (profile == SelectedProfile) RaiseSelectionChanged();
+            RaiseProfileEdited(profile);
+            RaiseStateChanged();
+            return true;
+        }
+
+        /// <summary>
+        /// Switches the active preset of the currently effective profile (active game or test preview)
+        /// by its zero-based slot. Called from the Ctrl+1..Ctrl+9 global hotkeys.
+        /// </summary>
+        public bool ActivatePresetSlot(int slot)
+        {
+            if (slot < 0 || slot >= Limits.PresetSlots) return false;
+            Profile target = EffectiveProfile;
+            if (target == null || slot >= target.Presets.Count) return false;
+            ProfilePreset preset = target.Presets[slot];
+            if (preset == null) return false;
+            return SetActivePreset(target, preset.Id);
+        }
+
+        private string MakeUniquePresetName(Profile profile)
+        {
+            int n = 2;
+            while (PresetNameExists(profile, "Пресет " + n.ToString())) n++;
+            return "Пресет " + n.ToString();
+        }
+
+        private static bool PresetNameExists(Profile profile, string name)
+        {
+            if (profile == null || profile.Presets == null) return false;
+            for (int i = 0; i < profile.Presets.Count; i++)
+            {
+                if (profile.Presets[i] != null && string.Equals(profile.Presets[i].Name, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private Profile CreateBlankProfile(string name)
         {
             Profile p = new Profile();
             p.Id = Guid.NewGuid().ToString("N");
-            p.Name = MakeUniqueProfileName("Новая игра");
+            p.Name = name;
             p.Enabled = true;
+            ProfilePreset preset = new ProfilePreset();
+            preset.Id = Guid.NewGuid().ToString("N");
+            preset.Name = "Основной";
             for (int m = 0; m < Engine.Monitors.Count; m++)
             {
                 MonitorSetting ms = new MonitorSetting();
                 ms.MonitorId = Engine.Monitors[m].StableId;
                 ms.Enabled = true;
-                p.Monitors.Add(ms);
+                preset.Monitors.Add(ms);
             }
+            p.ActivePresetId = preset.Id;
+            p.Presets.Add(preset);
+            return p;
+        }
+
+        public Profile AddProfile()
+        {
+            Profile p = CreateBlankProfile(MakeUniqueProfileName("Новая игра"));
             Settings.Profiles.Insert(0, p);
             SelectedProfile = p;
             Settings.SelectedProfileId = p.Id;
@@ -398,16 +534,7 @@ namespace GameTune
 
             if (Settings.Profiles.Count == 0)
             {
-                Profile blank = new Profile();
-                blank.Id = Guid.NewGuid().ToString("N");
-                blank.Name = "Новая игра";
-                for (int m = 0; m < Engine.Monitors.Count; m++)
-                {
-                    MonitorSetting ms = new MonitorSetting();
-                    ms.MonitorId = Engine.Monitors[m].StableId;
-                    ms.Enabled = true;
-                    blank.Monitors.Add(ms);
-                }
+                Profile blank = CreateBlankProfile("Новая игра");
                 Settings.Profiles.Add(blank);
                 index = 0;
             }
@@ -562,6 +689,19 @@ namespace GameTune
             SaveNow();
             RaiseSettingsChanged();
             return true;
+        }
+
+        public void SetGlobalHotkeys(Hotkey quickPanel, List<Hotkey> presetHotkeys)
+        {
+            Settings.QuickPanelHotkey = Hotkey.CloneValid(quickPanel);
+            Settings.PresetHotkeys = new List<Hotkey>();
+            for (int i = 0; i < Limits.PresetSlots; i++)
+            {
+                Hotkey h = presetHotkeys != null && i < presetHotkeys.Count ? presetHotkeys[i] : null;
+                Settings.PresetHotkeys.Add(Hotkey.CloneValid(h));
+            }
+            SaveNow();
+            RaiseSettingsChanged();
         }
 
         public void Dispose()

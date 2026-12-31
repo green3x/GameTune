@@ -85,34 +85,36 @@ namespace GameTune
             int w = _editorCard.Width;
             int h = _editorCard.Height;
 
-            _lblMonitorTitle = MakeLabel("Монитор", Theme.H2, Theme.Text, 22, 11, 470, 28, Theme.Panel);
+            _lblMonitorTitle = MakeLabel("Монитор", Theme.H2, Theme.Text, 22, 9, 470, 28, Theme.Panel);
             _editorCard.Controls.Add(_lblMonitorTitle);
-            _lblMonitorSub = MakeLabel("", Theme.Small, Theme.TextDim, 23, 39, 470, 20, Theme.Panel);
+            _lblMonitorSub = MakeLabel("", Theme.Small, Theme.TextDim, 23, 36, 470, 20, Theme.Panel);
             _editorCard.Controls.Add(_lblMonitorSub);
 
             _tglMonitorEnabled = new ToggleSwitch();
-            _tglMonitorEnabled.Bounds = new Rectangle(w - 24 - 44, 20, 44, 24);
+            _tglMonitorEnabled.Bounds = new Rectangle(w - 24 - 44, 18, 44, 24);
             _tglMonitorEnabled.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _tglMonitorEnabled.BackColor = Theme.Panel;
             _tglMonitorEnabled.CheckedChanged += OnMonitorEnabledToggleChanged;
             _editorCard.Controls.Add(_tglMonitorEnabled);
 
             _lblMonitorApply = MakeLabel("Применять к этому монитору", Theme.Small, Theme.TextDim,
-                w - 24 - 44 - 208, 17, 200, 30, Theme.Panel);
+                w - 24 - 44 - 208, 15, 200, 30, Theme.Panel);
             _lblMonitorApply.TextAlign = ContentAlignment.MiddleRight;
             _lblMonitorApply.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _editorCard.Controls.Add(_lblMonitorApply);
 
             Panel divider = new Panel();
-            divider.Bounds = new Rectangle(22, 66, w - 44, 1);
+            divider.Bounds = new Rectangle(22, 62, w - 44, 1);
             divider.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             divider.BackColor = Theme.BorderSoft;
             _editorCard.Controls.Add(divider);
 
+            BuildPresetRow();
+
             string[] names = new string[] { "Яркость", "Контрастность", "Гамма", "Температура", "Digital Vibrance" };
             for (int i = 0; i < 5; i++)
             {
-                int y = 82 + i * 50;
+                int y = 120 + i * 50;
                 _rowLabels[i] = MakeLabel(names[i], Theme.Body, Theme.Text, 23, y - 2, 240, 22, Theme.Panel);
                 _editorCard.Controls.Add(_rowLabels[i]);
 
@@ -151,7 +153,7 @@ namespace GameTune
             }
 
             int presetY = h - 48;
-            Label presetsCaption = MakeLabel("ПРЕСЕТЫ ДЛЯ ЭТОГО МОНИТОРА", Theme.TinyBold, Theme.TextMuted,
+            Label presetsCaption = MakeLabel("БЫСТРЫЕ СТИЛИ ДЛЯ МОНИТОРА", Theme.TinyBold, Theme.TextMuted,
                 24, presetY - 18, 300, 15, Theme.Panel);
             presetsCaption.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _editorCard.Controls.Add(presetsCaption);
@@ -186,13 +188,80 @@ namespace GameTune
             _editorCard.Controls.Add(_btnResetMonitor);
         }
 
+        private void BuildPresetRow()
+        {
+            _lblPresetCaption = MakeLabel("ПРЕСЕТЫ ИГРЫ", Theme.TinyBold, Theme.TextMuted, 24, 77, 98, 20, Theme.Panel);
+            _editorCard.Controls.Add(_lblPresetCaption);
+
+            _presetStrip = new ChipStrip();
+            _presetStrip.BackColor = Theme.Panel;
+            _presetStrip.Bounds = new Rectangle(126, 71, 300, 32);
+            _editorCard.Controls.Add(_presetStrip);
+
+            _btnAddPreset = new FlatButton();
+            _btnAddPreset.Kind = ButtonKind.Secondary;
+            _btnAddPreset.Text = "+  Пресет";
+            _btnAddPreset.Font = Theme.SmallBold;
+            _btnAddPreset.BackColor = Theme.Panel;
+            _btnAddPreset.Size = new Size(92, 30);
+            _btnAddPreset.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnAddPreset.Click += OnAddPresetClick;
+            _editorCard.Controls.Add(_btnAddPreset);
+
+            _btnRenamePreset = new FlatButton();
+            _btnRenamePreset.Kind = ButtonKind.Ghost;
+            _btnRenamePreset.Text = "Переименовать";
+            _btnRenamePreset.Font = Theme.SmallBold;
+            _btnRenamePreset.BackColor = Theme.Panel;
+            _btnRenamePreset.Size = new Size(108, 30);
+            _btnRenamePreset.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnRenamePreset.Click += OnRenamePresetClick;
+            _editorCard.Controls.Add(_btnRenamePreset);
+
+            _btnDeletePreset = new FlatButton();
+            _btnDeletePreset.Kind = ButtonKind.Ghost;
+            _btnDeletePreset.Text = "Удалить";
+            _btnDeletePreset.Font = Theme.SmallBold;
+            _btnDeletePreset.BackColor = Theme.Panel;
+            _btnDeletePreset.Size = new Size(70, 30);
+            _btnDeletePreset.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnDeletePreset.Click += OnDeletePresetClick;
+            _editorCard.Controls.Add(_btnDeletePreset);
+
+            _editorCard.Resize += delegate { LayoutPresetRow(); };
+            LayoutPresetRow();
+        }
+
+        private void LayoutPresetRow()
+        {
+            if (_editorCard == null || _presetStrip == null || _btnAddPreset == null) return;
+            int w = _editorCard.ClientSize.Width;
+            _btnDeletePreset.Location = new Point(w - 24 - _btnDeletePreset.Width, 72);
+            _btnRenamePreset.Location = new Point(_btnDeletePreset.Left - 6 - _btnRenamePreset.Width, 72);
+            _btnAddPreset.Location = new Point(_btnRenamePreset.Left - 6 - _btnAddPreset.Width, 72);
+            int left = 126;
+            int right = _btnAddPreset.Left - 10;
+            _presetStrip.Bounds = new Rectangle(left, 71, Math.Max(120, right - left), 32);
+        }
+
         private void BuildBottomBar()
         {
             _lblInfoTitle = MakeLabel("Файлы игры не изменяются", Theme.BodyBold, Theme.Text, 30, 9, 520, 24, Theme.Bg);
             _bottomBar.Controls.Add(_lblInfoTitle);
-            _lblInfoDetail = MakeLabel("Настройки применяются драйвером дисплея отдельно для каждого монитора",
+            _lblInfoDetail = MakeLabel("Настройки применяются отдельно к каждому монитору",
                 Theme.Small, Theme.TextDim, 30, 33, 620, 20, Theme.Bg);
             _bottomBar.Controls.Add(_lblInfoDetail);
+
+            _btnSettings = new FlatButton();
+            _btnSettings.Kind = ButtonKind.Ghost;
+            _btnSettings.Text = "Настройки";
+            _btnSettings.Font = Theme.SmallBold;
+            _btnSettings.BackColor = Theme.Bg;
+            _btnSettings.Height = 42;
+            _btnSettings.Width = 96;
+            _btnSettings.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnSettings.Click += delegate { ShowSettingsDialog(); };
+            _bottomBar.Controls.Add(_btnSettings);
 
             _btnQuick = new FlatButton();
             _btnQuick.Kind = ButtonKind.Ghost;
@@ -200,7 +269,7 @@ namespace GameTune
             _btnQuick.Font = Theme.SmallBold;
             _btnQuick.BackColor = Theme.Bg;
             _btnQuick.Height = 42;
-            _btnQuick.Width = 158;
+            _btnQuick.Width = 150;
             _btnQuick.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnQuick.Click += delegate { ToggleQuickPanel(); };
             _bottomBar.Controls.Add(_btnQuick);
@@ -214,6 +283,8 @@ namespace GameTune
             _btnTest.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTest.Click += delegate { _controller.TogglePreview(); };
             _bottomBar.Controls.Add(_btnTest);
+
+            _bottomBar.Resize += delegate { LayoutBottomButtons(); };
         }
 
         // ------------------------------------------------------------------
@@ -493,12 +564,117 @@ namespace GameTune
             }
         }
 
+        private Hotkey[] GetPresetHotkeys()
+        {
+            Hotkey[] result = new Hotkey[Limits.PresetSlots];
+            List<Hotkey> configured = _controller.Settings.PresetHotkeys;
+            for (int i = 0; i < result.Length; i++)
+                result[i] = configured != null && i < configured.Count ? configured[i] : null;
+            return result;
+        }
+
+        private void RebuildPresetBar()
+        {
+            if (_presetStrip == null || _btnAddPreset == null) return;
+            _presetStrip.SuspendLayout();
+            _presetStrip.ClearChips();
+            Profile profile = SelectedProfile;
+            int selectedIndex = -1;
+            if (profile != null)
+            {
+                ProfilePreset active = profile.ActivePreset;
+                Hotkey[] hotkeys = GetPresetHotkeys();
+                for (int i = 0; i < profile.Presets.Count; i++)
+                {
+                    ProfilePreset preset = profile.Presets[i];
+                    if (preset == null) continue;
+                    int slot = i;
+                    bool hasHotkey = slot < Limits.PresetSlots && hotkeys[slot] != null && hotkeys[slot].IsValid;
+                    string shortcut = hasHotkey ? hotkeys[slot].ToDisplayString(true) : "";
+                    string text = string.IsNullOrEmpty(shortcut) ? preset.Name : preset.Name + "  " + shortcut;
+                    FlatButton chip = new FlatButton();
+                    chip.Kind = ButtonKind.Chip;
+                    chip.Text = text;
+                    chip.Font = Theme.SmallBold;
+                    chip.BackColor = Theme.Panel;
+                    chip.CornerRadius = 15;
+                    chip.Height = 30;
+                    Size measured = TextRenderer.MeasureText(text, chip.Font);
+                    chip.Width = Math.Max(84, Math.Min(230, measured.Width + 26));
+                    bool isSelected = preset == active;
+                    chip.Selected = isSelected;
+                    if (isSelected) selectedIndex = i;
+                    chip.Click += delegate { _controller.SetActivePreset(profile, preset.Id); };
+                    chip.DoubleClick += delegate
+                    {
+                        if (_controller.SetActivePreset(profile, preset.Id)) return;
+                        OnRenamePresetClick(chip, EventArgs.Empty);
+                    };
+                    string tip = "Пресет «" + preset.Name + "»";
+                    if (hasHotkey)
+                    {
+                        tip += " · " + hotkeys[slot].ToDisplayString();
+                        if (_presetHotkeysActive && !_presetHotkeyRegistered[slot])
+                            tip += " (сочетание занято другой программой)";
+                        else
+                            tip += " · переключение при активном профиле игры или тесте";
+                    }
+                    _tips.SetToolTip(chip, tip);
+                    _presetStrip.AddChip(chip);
+                }
+            }
+            _presetStrip.UpdateLayout(selectedIndex);
+            _presetStrip.ResumeLayout();
+
+            bool hasProfile = profile != null;
+            _btnAddPreset.Enabled = hasProfile && profile.Presets.Count < Limits.MaxPresetsPerProfile;
+            _btnRenamePreset.Enabled = hasProfile && profile.ActivePreset != null;
+            _btnDeletePreset.Enabled = hasProfile && profile.Presets.Count > 1;
+            _tips.SetToolTip(_btnAddPreset, _btnAddPreset.Enabled
+                ? "Создать новый пресет на основе текущего"
+                : "Достигнут лимит: до " + Limits.MaxPresetsPerProfile + " пресетов для одной игры");
+            _tips.SetToolTip(_btnRenamePreset, "Переименовать активный пресет (или двойной щелчок по нему)");
+            _tips.SetToolTip(_btnDeletePreset, "Удалить активный пресет");
+        }
+
+        private void UpdateHotkeyUi()
+        {
+            if (_disposedOrDisposing()) return;
+            Hotkey quick = _controller.Settings.QuickPanelHotkey;
+            bool valid = quick != null && quick.IsValid;
+            string full = valid ? quick.ToDisplayString() : "";
+            if (_btnHotkey != null) _btnHotkey.Text = valid ? quick.ToDisplayString(true) : "Не задано";
+
+            if (_btnQuick != null)
+            {
+                string tip;
+                if (!valid) tip = "Быстрая панель · сочетание не назначено, задайте его в «Настройках»";
+                else if (_hotkeyRegistered) tip = "Открыть компактную панель настроек поверх игры (" + full + ")";
+                else tip = "Сочетание " + full + " занято другой программой — измените его в «Настройках»";
+                _tips.SetToolTip(_btnQuick, tip);
+            }
+            if (_btnHotkey != null)
+            {
+                string tip;
+                if (!valid) tip = "Сочетание для быстрой панели не назначено · измените в «Настройках»";
+                else if (_hotkeyRegistered) tip = "Глобальное сочетание клавиш для быстрой панели · измените в «Настройках»";
+                else tip = "Сочетание " + full + " занято другой программой · измените в «Настройках»";
+                _tips.SetToolTip(_btnHotkey, tip);
+            }
+            if (_trayQuick != null)
+                _trayQuick.Text = valid ? "Быстрая панель   " + full : "Быстрая панель (сочетание не назначено)";
+        }
+
         private void LayoutBottomButtons()
         {
-            if (_bottomBar == null || _btnTest == null || _btnQuick == null) return;
+            if (_bottomBar == null || _btnTest == null || _btnQuick == null || _btnSettings == null) return;
             int right = _bottomBar.ClientSize.Width - 26;
             _btnTest.Location = new Point(right - _btnTest.Width, 13);
             _btnQuick.Location = new Point(_btnTest.Left - 10 - _btnQuick.Width, 13);
+            _btnSettings.Location = new Point(_btnQuick.Left - 6 - _btnSettings.Width, 13);
+            int infoWidth = Math.Max(120, _btnSettings.Left - 30 - 16);
+            _lblInfoTitle.Width = infoWidth;
+            _lblInfoDetail.Width = infoWidth;
         }
 
         private void RefreshStateUi()
@@ -515,33 +691,35 @@ namespace GameTune
 
             Profile active = _controller.ActiveGameProfile;
             Profile preview = _controller.PreviewProfile;
+            string activePresetName = active != null && active.ActivePreset != null ? active.ActivePreset.Name : "Основной";
+            string previewPresetName = preview != null && preview.ActivePreset != null ? preview.ActivePreset.Name : "Основной";
             string statusShort;
 
             if (active != null)
             {
                 _lblStatusTitle.Text = "В игре: " + active.Name;
                 _lblStatusTitle.ForeColor = Theme.Accent;
-                _lblStatusDetail.Text = "Профиль применён. После выхода из игры изображение вернётся к исходному.";
-                _lblInfoDetail.Text = "Профиль «" + active.Name + "» применён автоматически · после выхода — исходные настройки";
+                _lblStatusDetail.Text = "Пресет «" + activePresetName + "» применён. После выхода из игры изображение вернётся к исходному.";
+                _lblInfoDetail.Text = "«" + active.Name + "» · пресет «" + activePresetName + "» применён · после выхода — исходные настройки";
                 _btnTest.Enabled = false;
                 _btnTest.Kind = ButtonKind.Secondary;
                 _btnTest.Font = Theme.SmallBold;
                 _btnTest.Text = "Игра запущена · профиль активен";
                 _btnTest.Width = 250;
-                statusShort = "в игре: " + active.Name;
+                statusShort = "в игре: " + active.Name + " · " + activePresetName;
             }
             else if (preview != null)
             {
                 _lblStatusTitle.Text = "Тест: " + preview.Name;
                 _lblStatusTitle.ForeColor = Theme.Blue;
-                _lblStatusDetail.Text = "Профиль временно применён к рабочему столу. Остановите тест или запустите игру.";
-                _lblInfoDetail.Text = "Изменения применяются сразу · остановите тест, чтобы вернуть исходное изображение";
+                _lblStatusDetail.Text = "Пресет «" + previewPresetName + "» временно применён к рабочему столу. Остановите тест или запустите игру.";
+                _lblInfoDetail.Text = "Тест · пресет «" + previewPresetName + "» применяется сразу · остановите тест, чтобы вернуть исходное";
                 _btnTest.Enabled = true;
                 _btnTest.Kind = ButtonKind.Secondary;
                 _btnTest.Font = Theme.BodyBold;
                 _btnTest.Text = "Остановить тест";
-                _btnTest.Width = 170;
-                statusShort = "тест: " + preview.Name;
+                _btnTest.Width = 160;
+                statusShort = "тест: " + preview.Name + " · " + previewPresetName;
             }
             else if (!_controller.Settings.AutoEnabled)
             {
@@ -553,7 +731,7 @@ namespace GameTune
                 _btnTest.Kind = ButtonKind.Primary;
                 _btnTest.Font = Theme.BodyBold;
                 _btnTest.Text = "Тест на экране";
-                _btnTest.Width = 170;
+                _btnTest.Width = 160;
                 statusShort = "авто выключено";
             }
             else
@@ -561,23 +739,19 @@ namespace GameTune
                 _lblStatusTitle.Text = "Ожидание игры";
                 _lblStatusTitle.ForeColor = Theme.Text;
                 _lblStatusDetail.Text = "Профиль включится при запуске игры и выключится после выхода.";
-                _lblInfoDetail.Text = "Настройки применяются драйвером дисплея отдельно для каждого монитора";
+                _lblInfoDetail.Text = "Настройки применяются отдельно к каждому монитору";
                 _btnTest.Enabled = true;
                 _btnTest.Kind = ButtonKind.Primary;
                 _btnTest.Font = Theme.BodyBold;
                 _btnTest.Text = "Тест на экране";
-                _btnTest.Width = 170;
+                _btnTest.Width = 160;
                 statusShort = "ожидание игры";
             }
 
             _lblInfoDetail.ForeColor = Theme.TextDim;
             LayoutBottomButtons();
-            _tips.SetToolTip(_btnQuick, _hotkeyRegistered
-                ? "Открыть компактную панель настроек поверх игры (Ctrl + Shift + O)"
-                : "Открыть компактную панель настроек поверх игры");
-            _tips.SetToolTip(_btnHotkey, _hotkeyRegistered
-                ? "Глобальное сочетание клавиш для быстрой панели"
-                : "Сочетание Ctrl + Shift + O занято другой программой — открывайте панель из трея");
+            UpdateHotkeyUi();
+            RebuildPresetBar();
 
             UpdateProfileItemStates();
             UpdateMonitorTabStates();

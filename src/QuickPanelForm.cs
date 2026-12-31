@@ -24,8 +24,10 @@ namespace GameTune
         private Label _lblBrand;
         private Label _lblHeader;
         private Label _lblStatus;
+        private Label _lblPresetCaption;
         private Label _lblMonitorInfo;
         private FlowLayoutPanel _monitorFlow;
+        private ChipStrip _presetStrip;
         private readonly Label[] _rowLabels = new Label[5];
         private readonly Label[] _valueLabels = new Label[5];
         private readonly ModernSlider[] _sliders = new ModernSlider[5];
@@ -49,7 +51,7 @@ namespace GameTune
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(408, 568);
+            ClientSize = new Size(408, 592);
             BackColor = Theme.Panel;
             ForeColor = Theme.Text;
             Font = Theme.Body;
@@ -81,7 +83,7 @@ namespace GameTune
             _lblHeader = MakeLabel("", Theme.H3, Theme.Text, 20, 27, 320, 23, Theme.Panel);
             _header.Controls.Add(_lblHeader);
 
-            _lblStatus = MakeLabel("", Theme.Small, Theme.TextDim, 20, 51, 330, 18, Theme.Panel);
+            _lblStatus = MakeLabel("", Theme.Small, Theme.TextDim, 20, 51, 366, 18, Theme.Panel);
             _header.Controls.Add(_lblStatus);
 
             _btnClose = new FlatButton();
@@ -106,21 +108,29 @@ namespace GameTune
             sep.BackColor = Theme.BorderSoft;
             Controls.Add(sep);
 
+            _lblPresetCaption = MakeLabel("ПРЕСЕТЫ ИГРЫ", Theme.TinyBold, Theme.TextMuted, 21, 84, 200, 16, Theme.Panel);
+            Controls.Add(_lblPresetCaption);
+
+            _presetStrip = new ChipStrip();
+            _presetStrip.BackColor = Theme.Panel;
+            _presetStrip.Bounds = new Rectangle(20, 102, ClientSize.Width - 40, 32);
+            Controls.Add(_presetStrip);
+
             _monitorFlow = new FlowLayoutPanel();
             _monitorFlow.FlowDirection = FlowDirection.LeftToRight;
             _monitorFlow.WrapContents = false;
             _monitorFlow.AutoScroll = false;
             _monitorFlow.BackColor = Theme.Panel;
-            _monitorFlow.Bounds = new Rectangle(20, 89, ClientSize.Width - 40, 32);
+            _monitorFlow.Bounds = new Rectangle(20, 140, ClientSize.Width - 40, 30);
             Controls.Add(_monitorFlow);
 
-            _lblMonitorInfo = MakeLabel("", Theme.Small, Theme.TextMuted, 21, 124, ClientSize.Width - 42, 18, Theme.Panel);
+            _lblMonitorInfo = MakeLabel("", Theme.Small, Theme.TextMuted, 21, 173, ClientSize.Width - 42, 18, Theme.Panel);
             Controls.Add(_lblMonitorInfo);
 
             string[] names = new string[] { "Яркость", "Контрастность", "Гамма", "Температура", "Digital Vibrance" };
             for (int i = 0; i < 5; i++)
             {
-                int y = 146 + i * 57;
+                int y = 196 + i * 57;
                 _rowLabels[i] = MakeLabel(names[i], Theme.Body, Theme.Text, 22, y - 1, 240, 21, Theme.Panel);
                 Controls.Add(_rowLabels[i]);
 
@@ -161,7 +171,7 @@ namespace GameTune
                 b.Font = Theme.SmallBold;
                 b.BackColor = Theme.Panel;
                 b.CornerRadius = 15;
-                b.Bounds = new Rectangle(x, 442, widths[i], 30);
+                b.Bounds = new Rectangle(x, 488, widths[i], 30);
                 b.Click += delegate { ApplyPreset(preset); };
                 _presetButtons[i] = b;
                 Controls.Add(b);
@@ -169,11 +179,11 @@ namespace GameTune
             }
 
             _btnReset = new FlatButton();
-            _btnReset.Kind = ButtonKind.Ghost;
+            _btnReset.Kind = ButtonKind.Secondary;
             _btnReset.Text = "Сбросить монитор";
             _btnReset.Font = Theme.SmallBold;
             _btnReset.BackColor = Theme.Panel;
-            _btnReset.Bounds = new Rectangle(22, 512, 172, 36);
+            _btnReset.Bounds = new Rectangle(22, 534, 172, 38);
             _btnReset.Click += delegate { ApplyPreset(AppPresets.All[0]); };
             Controls.Add(_btnReset);
 
@@ -182,11 +192,12 @@ namespace GameTune
             _btnDone.Text = "Готово";
             _btnDone.Font = Theme.BodyBold;
             _btnDone.BackColor = Theme.Panel;
-            _btnDone.Bounds = new Rectangle(ClientSize.Width - 22 - 120, 510, 120, 38);
+            _btnDone.Bounds = new Rectangle(ClientSize.Width - 22 - 120, 534, 120, 38);
             _btnDone.Click += delegate { HidePanel(); };
             Controls.Add(_btnDone);
 
             _tips.SetToolTip(_btnClose, "Закрыть быструю панель (Esc)");
+            _tips.SetToolTip(_btnReset, "Вернуть яркость, контраст, гамму, температуру и Vibrance к нейтральным значениям для этого монитора");
         }
 
         private Label MakeLabel(string text, Font font, Color color, int x, int y, int w, int h, Color backColor)
@@ -197,6 +208,7 @@ namespace GameTune
             l.ForeColor = color;
             l.BackColor = backColor;
             l.AutoSize = false;
+            l.AutoEllipsis = true;
             l.UseMnemonic = false;
             l.Bounds = new Rectangle(x, y, w, h);
             l.TextAlign = ContentAlignment.MiddleLeft;
@@ -253,7 +265,7 @@ namespace GameTune
             Location = new Point(px, py);
 
             EnsureSelectedMonitor();
-            RefreshAll();
+            RefreshAll(true);
             Show();
             Activate();
             BringToFront();
@@ -363,7 +375,56 @@ namespace GameTune
             _monitorFlow.ResumeLayout();
         }
 
-        private void RefreshAll()
+        private Hotkey[] GetPresetHotkeys()
+        {
+            Hotkey[] result = new Hotkey[Limits.PresetSlots];
+            List<Hotkey> configured = _controller.Settings.PresetHotkeys;
+            for (int i = 0; i < result.Length; i++)
+                result[i] = configured != null && i < configured.Count ? configured[i] : null;
+            return result;
+        }
+
+        private void RebuildPresetChips(Profile target)
+        {
+            _presetStrip.SuspendLayout();
+            _presetStrip.ClearChips();
+            int selectedIndex = -1;
+            if (target != null)
+            {
+                ProfilePreset active = target.ActivePreset;
+                Hotkey[] hotkeys = GetPresetHotkeys();
+                for (int i = 0; i < target.Presets.Count; i++)
+                {
+                    ProfilePreset preset = target.Presets[i];
+                    if (preset == null) continue;
+                    int slot = i;
+                    bool hasHotkey = slot < Limits.PresetSlots && hotkeys[slot] != null && hotkeys[slot].IsValid;
+                    string shortcut = hasHotkey ? hotkeys[slot].ToDisplayString(true) : "";
+                    string text = string.IsNullOrEmpty(shortcut) ? preset.Name : preset.Name + "  " + shortcut;
+                    FlatButton chip = new FlatButton();
+                    chip.Kind = ButtonKind.Chip;
+                    chip.Text = text;
+                    chip.Font = Theme.SmallBold;
+                    chip.BackColor = Theme.Panel;
+                    chip.CornerRadius = 15;
+                    chip.Height = 30;
+                    Size measured = TextRenderer.MeasureText(text, chip.Font);
+                    chip.Width = Math.Max(84, Math.Min(230, measured.Width + 26));
+                    bool isSelected = preset == active;
+                    chip.Selected = isSelected;
+                    if (isSelected) selectedIndex = i;
+                    chip.Click += delegate { _controller.SetActivePreset(target, preset.Id); };
+                    string tip = "Пресет «" + preset.Name + "»";
+                    if (hasHotkey) tip += " · " + hotkeys[slot].ToDisplayString() + " · переключение при активной игре или тесте";
+                    _tips.SetToolTip(chip, tip);
+                    _presetStrip.AddChip(chip);
+                }
+            }
+            _presetStrip.UpdateLayout(selectedIndex);
+            _presetStrip.ResumeLayout();
+        }
+
+        private void RefreshAll(bool rebuildPresetChips = false)
         {
             if (_syncing) return;
             _syncing = true;
@@ -377,14 +438,17 @@ namespace GameTune
                 bool monitorEnabled = has && setting.Enabled;
 
                 RebuildMonitorChips();
+                if (rebuildPresetChips) RebuildPresetChips(target);
 
+                string presetName = target != null && target.ActivePreset != null ? target.ActivePreset.Name : "Основной";
                 _lblHeader.Text = target != null ? target.Name : "Нет профиля";
                 if (_controller.ActiveGameProfile != null)
-                    _lblStatus.Text = "В игре · профиль активен · изменения применяются сразу";
+                    _lblStatus.Text = "В игре · пресет «" + presetName + "» · изменения применяются сразу";
                 else if (_startedPreview || _controller.QuickPreviewOwned)
-                    _lblStatus.Text = "Тест · при закрытии панели настройки вернутся";
+                    _lblStatus.Text = "Тест · пресет «" + presetName + "» · при закрытии панели настройки вернутся";
                 else
-                    _lblStatus.Text = "Тест · изменения применяются сразу";
+                    _lblStatus.Text = "Тест · пресет «" + presetName + "» · изменения применяются сразу";
+                _tips.SetToolTip(_lblStatus, _lblStatus.Text);
 
                 if (!has)
                 {
@@ -500,13 +564,13 @@ namespace GameTune
         private void OnControllerChanged(object sender, EventArgs e)
         {
             if (!Visible || _syncing) return;
-            RefreshAll();
+            RefreshAll(true);
         }
 
         private void OnProfileEdited(object sender, ProfileEventArgs e)
         {
             if (!Visible || _syncing) return;
-            if (e.Profile == TargetProfile) RefreshAll();
+            if (e.Profile == TargetProfile) RefreshAll(false);
         }
 
         private void OnStateChanged(object sender, EventArgs e)
@@ -517,7 +581,7 @@ namespace GameTune
                 HidePanel();
                 return;
             }
-            RefreshAll();
+            RefreshAll(true);
         }
 
         protected override void Dispose(bool disposing)

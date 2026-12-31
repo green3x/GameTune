@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Web.Script.Serialization;
 
 namespace GameTune
 {
@@ -13,6 +14,8 @@ namespace GameTune
         public const int TemperatureMin = -50, TemperatureMax = 50;
         public const int VibranceMin = 0, VibranceMax = 100;
         public const int DvcMaxLevel = 63;
+        public const int PresetSlots = 9;
+        public const int MaxPresetsPerProfile = 9;
 
         public static int Clamp(int value, int min, int max)
         {
@@ -79,6 +82,7 @@ namespace GameTune
         public int Temperature = 0;
         public int Vibrance = 0;
 
+        [ScriptIgnore]
         public bool IsNeutral
         {
             get
@@ -121,16 +125,19 @@ namespace GameTune
         }
     }
 
-    public class Profile
+    /// <summary>
+    /// One picture preset (variant) inside a game profile. A game can have several presets,
+    /// each with its own per-monitor settings and a slot hotkey (Ctrl+1 ... Ctrl+9 by default).
+    /// </summary>
+    public class ProfilePreset
     {
         public string Id = "";
-        public string Name = "Новая игра";
-        public bool Enabled = true;
-        public List<string> Executables = new List<string>();
+        public string Name = "Основной";
         public List<MonitorSetting> Monitors = new List<MonitorSetting>();
 
         public MonitorSetting FindMonitor(string monitorId)
         {
+            if (Monitors == null) return null;
             for (int i = 0; i < Monitors.Count; i++)
             {
                 if (string.Equals(Monitors[i].MonitorId, monitorId, StringComparison.OrdinalIgnoreCase))
@@ -151,38 +158,22 @@ namespace GameTune
             return setting;
         }
 
-        public bool MatchesExecutable(string exeName)
+        public ProfilePreset Clone()
         {
-            if (string.IsNullOrEmpty(exeName)) return false;
-            for (int i = 0; i < Executables.Count; i++)
-            {
-                if (string.Equals(Executables[i], exeName, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-            return false;
+            ProfilePreset copy = new ProfilePreset();
+            copy.Id = Id;
+            copy.Name = Name;
+            copy.Monitors = new List<MonitorSetting>();
+            for (int i = 0; i < Monitors.Count; i++)
+                copy.Monitors.Add(Monitors[i].Clone());
+            return copy;
         }
 
         public void Normalize()
         {
             if (string.IsNullOrEmpty(Id)) Id = Guid.NewGuid().ToString("N");
-            if (string.IsNullOrEmpty(Name)) Name = "Без названия";
-            if (Executables == null) Executables = new List<string>();
+            if (string.IsNullOrEmpty(Name)) Name = "Пресет";
             if (Monitors == null) Monitors = new List<MonitorSetting>();
-
-            List<string> cleaned = new List<string>();
-            for (int i = 0; i < Executables.Count; i++)
-            {
-                string exe = NormalizeExecutableName(Executables[i]);
-                if (exe.Length == 0) continue;
-                bool exists = false;
-                for (int j = 0; j < cleaned.Count; j++)
-                {
-                    if (string.Equals(cleaned[j], exe, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
-                }
-                if (!exists) cleaned.Add(exe);
-            }
-            Executables = cleaned;
-
             List<MonitorSetting> monitors = new List<MonitorSetting>();
             for (int i = 0; i < Monitors.Count; i++)
             {
@@ -199,6 +190,131 @@ namespace GameTune
             }
             Monitors = monitors;
         }
+    }
+
+    public class Profile
+    {
+        public string Id = "";
+        public string Name = "Новая игра";
+        public bool Enabled = true;
+        public List<string> Executables = new List<string>();
+        public List<ProfilePreset> Presets = new List<ProfilePreset>();
+        public string ActivePresetId = "";
+
+        // Legacy settings (version 1) stored monitor settings directly in the profile.
+        // Normalize migrates those values into the first preset and clears this list.
+        public List<MonitorSetting> Monitors = new List<MonitorSetting>();
+
+        [ScriptIgnore]
+        public ProfilePreset ActivePreset
+        {
+            get
+            {
+                if (Presets != null)
+                {
+                    for (int i = 0; i < Presets.Count; i++)
+                    {
+                        if (Presets[i] != null && string.Equals(Presets[i].Id, ActivePresetId, StringComparison.Ordinal))
+                            return Presets[i];
+                    }
+                    for (int i = 0; i < Presets.Count; i++)
+                        if (Presets[i] != null) return Presets[i];
+                }
+                return null;
+            }
+        }
+
+        public ProfilePreset FindPreset(string presetId)
+        {
+            if (Presets == null || string.IsNullOrEmpty(presetId)) return null;
+            for (int i = 0; i < Presets.Count; i++)
+            {
+                if (Presets[i] != null && string.Equals(Presets[i].Id, presetId, StringComparison.Ordinal))
+                    return Presets[i];
+            }
+            return null;
+        }
+
+        public MonitorSetting FindMonitor(string monitorId)
+        {
+            ProfilePreset active = ActivePreset;
+            return active == null ? null : active.FindMonitor(monitorId);
+        }
+
+        public MonitorSetting GetOrCreateMonitor(MonitorInfo monitor)
+        {
+            ProfilePreset active = ActivePreset;
+            if (active == null) return null;
+            return active.GetOrCreateMonitor(monitor);
+        }
+
+        public bool MatchesExecutable(string exeName)
+        {
+            if (string.IsNullOrEmpty(exeName)) return false;
+            for (int i = 0; i < Executables.Count; i++)
+            {
+                if (string.Equals(Executables[i], exeName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public void Normalize()
+        {
+            if (string.IsNullOrEmpty(Id)) Id = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrEmpty(Name)) Name = "Без названия";
+            if (Executables == null) Executables = new List<string>();
+
+            List<string> cleaned = new List<string>();
+            for (int i = 0; i < Executables.Count; i++)
+            {
+                string exe = NormalizeExecutableName(Executables[i]);
+                if (exe.Length == 0) continue;
+                bool exists = false;
+                for (int j = 0; j < cleaned.Count; j++)
+                {
+                    if (string.Equals(cleaned[j], exe, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                }
+                if (!exists) cleaned.Add(exe);
+            }
+            Executables = cleaned;
+
+            if (Presets == null) Presets = new List<ProfilePreset>();
+
+            // Migrate version 1 settings: profile.Monitors -> first preset.
+            if (Presets.Count == 0 && Monitors != null && Monitors.Count > 0)
+            {
+                ProfilePreset legacy = new ProfilePreset();
+                legacy.Id = Guid.NewGuid().ToString("N");
+                legacy.Name = "Основной";
+                legacy.Monitors = new List<MonitorSetting>(Monitors);
+                Presets.Add(legacy);
+            }
+            Monitors = new List<MonitorSetting>();
+
+            List<ProfilePreset> presets = new List<ProfilePreset>();
+            HashSet<string> presetIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < Presets.Count; i++)
+            {
+                ProfilePreset preset = Presets[i];
+                if (preset == null) continue;
+                preset.Normalize();
+                while (presetIds.Contains(preset.Id)) preset.Id = Guid.NewGuid().ToString("N");
+                presetIds.Add(preset.Id);
+                presets.Add(preset);
+            }
+            if (presets.Count == 0)
+            {
+                ProfilePreset fallback = new ProfilePreset();
+                fallback.Id = Guid.NewGuid().ToString("N");
+                fallback.Name = "Основной";
+                presets.Add(fallback);
+            }
+            Presets = presets;
+
+            if (string.IsNullOrEmpty(ActivePresetId) || FindPreset(ActivePresetId) == null)
+                ActivePresetId = Presets[0].Id;
+        }
 
         public static string NormalizeExecutableName(string raw)
         {
@@ -214,6 +330,7 @@ namespace GameTune
             return s;
         }
 
+        [ScriptIgnore]
         public string ExecutablesSummary
         {
             get
@@ -227,10 +344,12 @@ namespace GameTune
 
     public class AppSettings
     {
-        public int Version = 1;
+        public int Version = 2;
         public bool AutoEnabled = true;
         public bool StartWithWindows = false;
         public string SelectedProfileId = "";
+        public Hotkey QuickPanelHotkey = Hotkey.DefaultQuickPanel();
+        public List<Hotkey> PresetHotkeys = new List<Hotkey>(Hotkey.CreateDefaultPresetHotkeys());
         public List<Profile> Profiles = new List<Profile>();
 
         public Profile FindProfile(string id)
@@ -244,6 +363,20 @@ namespace GameTune
 
         public void Normalize()
         {
+            Version = 2;
+
+            if (QuickPanelHotkey != null && !QuickPanelHotkey.IsValid) QuickPanelHotkey = null;
+
+            if (PresetHotkeys == null)
+                PresetHotkeys = new List<Hotkey>(Hotkey.CreateDefaultPresetHotkeys());
+            for (int i = PresetHotkeys.Count - 1; i >= Limits.PresetSlots; i--)
+                PresetHotkeys.RemoveAt(i);
+            while (PresetHotkeys.Count < Limits.PresetSlots) PresetHotkeys.Add(null);
+            for (int i = 0; i < PresetHotkeys.Count; i++)
+            {
+                if (PresetHotkeys[i] != null && !PresetHotkeys[i].IsValid) PresetHotkeys[i] = null;
+            }
+
             if (Profiles == null) Profiles = new List<Profile>();
             List<Profile> cleaned = new List<Profile>();
             for (int i = 0; i < Profiles.Count; i++)
@@ -353,6 +486,10 @@ namespace GameTune
                 p.Name = seed.Name;
                 p.Enabled = true;
                 p.Executables = new List<string>(seed.Exes);
+
+                ProfilePreset first = new ProfilePreset();
+                first.Id = Guid.NewGuid().ToString("N");
+                first.Name = "Основной";
                 for (int m = 0; m < monitors.Count; m++)
                 {
                     MonitorInfo mon = monitors[m];
@@ -369,8 +506,10 @@ namespace GameTune
                             if (preset != null) preset.ApplyTo(ms);
                         }
                     }
-                    p.Monitors.Add(ms);
+                    first.Monitors.Add(ms);
                 }
+                p.ActivePresetId = first.Id;
+                p.Presets.Add(first);
                 settings.Profiles.Add(p);
             }
             settings.SelectedProfileId = settings.Profiles[0].Id;

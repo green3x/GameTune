@@ -230,6 +230,7 @@ namespace GameTune
         private void OnStateChanged(object sender, EventArgs e)
         {
             if (_disposedOrDisposing()) return;
+            UpdatePresetHotkeyRegistration();
             RefreshStateUi();
         }
 
@@ -249,6 +250,177 @@ namespace GameTune
             _syncing = true;
             _tglAutostart.SetCheckedSilent(_controller.Settings.StartWithWindows);
             _syncing = oldSync;
+            UpdateHotkeyUi();
+        }
+
+        // ------------------------------------------------------------------
+        // Presets inside a game profile
+        // ------------------------------------------------------------------
+
+        private void OnAddPresetClick(object sender, EventArgs e)
+        {
+            Profile profile = SelectedProfile;
+            if (profile == null) return;
+            if (_controller.AddPreset(profile) == null)
+            {
+                MessageBox.Show(this, "Для одной игры можно создать не более " + Limits.MaxPresetsPerProfile + " пресетов.",
+                    "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        private void OnRenamePresetClick(object sender, EventArgs e)
+        {
+            Profile profile = SelectedProfile;
+            if (profile == null) return;
+            ProfilePreset preset = profile.ActivePreset;
+            if (preset == null) return;
+            using (PromptDialog dialog = new PromptDialog("GameTune — переименовать пресет", "Название пресета", preset.Name, 40))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                _controller.RenamePreset(profile, preset, dialog.ResultText);
+            }
+        }
+
+        private void OnDeletePresetClick(object sender, EventArgs e)
+        {
+            Profile profile = SelectedProfile;
+            if (profile == null) return;
+            ProfilePreset preset = profile.ActivePreset;
+            if (preset == null || profile.Presets.Count <= 1) return;
+            string message = "Удалить пресет «" + preset.Name + "»?\nЕго настройки для всех мониторов будут потеряны.";
+            DialogResult result = MessageBox.Show(this, message, "GameTune", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (result != DialogResult.Yes) return;
+            _controller.DeletePreset(profile, preset);
+        }
+
+        // ------------------------------------------------------------------
+        // Settings dialog and global hotkeys
+        // ------------------------------------------------------------------
+
+        private void ShowSettingsDialog()
+        {
+            if (_disposedOrDisposing()) return;
+            using (SettingsForm dialog = new SettingsForm(_controller))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                bool auto = dialog.ResultAutoEnabled;
+                bool autostart = dialog.ResultStartWithWindows;
+
+                _controller.SetGlobalHotkeys(dialog.ResultQuickHotkey, dialog.ResultPresetHotkeys);
+                if (_controller.Settings.AutoEnabled != auto) _controller.SetAutoEnabled(auto);
+                if (_controller.Settings.StartWithWindows != autostart)
+                {
+                    if (!_controller.SetStartWithWindows(autostart))
+                    {
+                        MessageBox.Show(this, "Не удалось изменить параметр автозапуска в реестре Windows.", "GameTune",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+
+                List<string> failures = RegisterAllHotkeys();
+                RefreshStateUi();
+                if (failures.Count > 0)
+                {
+                    string text = "Некоторые сочетания уже заняты другой программой и не будут работать:\n\n"
+                        + string.Join("\n", failures.ToArray())
+                        + "\n\nВыберите для них другие сочетания в «Настройках».";
+                    MessageBox.Show(this, text, "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Registers the quick panel hotkey and (only while a game profile is effective or a test preview is active)
+        /// the preset slot hotkeys. Returns human-readable failures.
+        /// </summary>
+        private List<string> RegisterAllHotkeys()
+        {
+            List<string> failures = new List<string>();
+            if (_disposedOrDisposing() || _allowExit || !IsHandleCreated) return failures;
+
+            UnregisterAllHotkeys();
+
+            Hotkey quick = _controller.Settings.QuickPanelHotkey;
+            if (quick != null && quick.IsValid)
+            {
+                _hotkeyRegistered = TryRegisterHotkey(Native.HOTKEY_QUICK_PANEL, quick);
+                if (!_hotkeyRegistered) failures.Add("Быстрая панель — " + quick.ToDisplayString());
+            }
+
+            if (_controller.EffectiveProfile != null)
+            {
+                _presetHotkeysActive = true;
+                RegisterPresetHotkeys(failures);
+            }
+            return failures;
+        }
+
+        private void UpdatePresetHotkeyRegistration()
+        {
+            if (_disposedOrDisposing() || !IsHandleCreated) return;
+            bool wanted = !_allowExit && _controller.EffectiveProfile != null;
+            if (wanted == _presetHotkeysActive) return;
+            UnregisterPresetHotkeys();
+            if (!wanted) return;
+            _presetHotkeysActive = true;
+            RegisterPresetHotkeys(null);
+        }
+
+        private void RegisterPresetHotkeys(List<string> failures)
+        {
+            Hotkey[] hotkeys = GetPresetHotkeys();
+            for (int slot = 0; slot < Limits.PresetSlots; slot++)
+            {
+                Hotkey hotkey = hotkeys[slot];
+                if (hotkey == null || !hotkey.IsValid) continue;
+                int id = Native.HOTKEY_PRESET_BASE + slot;
+                if (TryRegisterHotkey(id, hotkey))
+                {
+                    _presetHotkeyRegistered[slot] = true;
+                }
+                else if (failures != null)
+                {
+                    failures.Add("Пресет " + (slot + 1) + " — " + hotkey.ToDisplayString());
+                }
+            }
+        }
+
+        private bool TryRegisterHotkey(int id, Hotkey hotkey)
+        {
+            if (hotkey == null || !hotkey.IsValid) return false;
+            uint mods = hotkey.NativeModifiers;
+            uint vk = (uint)hotkey.Key;
+            if (Native.RegisterHotKey(Handle, id, mods | Native.MOD_NOREPEAT, vk)) return true;
+            return Native.RegisterHotKey(Handle, id, mods, vk);
+        }
+
+        private void UnregisterPresetHotkeys()
+        {
+            if (IsHandleCreated)
+            {
+                for (int slot = 0; slot < Limits.PresetSlots; slot++)
+                {
+                    if (!_presetHotkeyRegistered[slot]) continue;
+                    try { Native.UnregisterHotKey(Handle, Native.HOTKEY_PRESET_BASE + slot); } catch { }
+                    _presetHotkeyRegistered[slot] = false;
+                }
+            }
+            else
+            {
+                for (int slot = 0; slot < Limits.PresetSlots; slot++) _presetHotkeyRegistered[slot] = false;
+            }
+            _presetHotkeysActive = false;
+        }
+
+        private void UnregisterAllHotkeys()
+        {
+            if (_hotkeyRegistered && IsHandleCreated)
+            {
+                try { Native.UnregisterHotKey(Handle, Native.HOTKEY_QUICK_PANEL); } catch { }
+            }
+            _hotkeyRegistered = false;
+            UnregisterPresetHotkeys();
         }
 
         // ------------------------------------------------------------------
@@ -277,9 +449,9 @@ namespace GameTune
             _trayAuto.Click += delegate { _controller.SetAutoEnabled(!_controller.Settings.AutoEnabled); };
             _trayMenu.Items.Add(_trayAuto);
 
-            ToolStripMenuItem quick = new ToolStripMenuItem("Быстрая панель   Ctrl+Shift+O");
-            quick.Click += delegate { ToggleQuickPanel(); };
-            _trayMenu.Items.Add(quick);
+            _trayQuick = new ToolStripMenuItem("Быстрая панель");
+            _trayQuick.Click += delegate { ToggleQuickPanel(); };
+            _trayMenu.Items.Add(_trayQuick);
 
             ToolStripMenuItem reset = new ToolStripMenuItem("Сбросить эффект и выключить авто");
             reset.Click += delegate
@@ -288,6 +460,14 @@ namespace GameTune
                 if (_tray != null) _tray.ShowBalloonTip(2000, "GameTune", "Эффект сброшен, автонастройка выключена.", ToolTipIcon.Info);
             };
             _trayMenu.Items.Add(reset);
+
+            _traySettings = new ToolStripMenuItem("Настройки…");
+            _traySettings.Click += delegate
+            {
+                ShowMainWindow();
+                ShowSettingsDialog();
+            };
+            _trayMenu.Items.Add(_traySettings);
             _trayMenu.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem exit = new ToolStripMenuItem("Выход");
@@ -306,31 +486,31 @@ namespace GameTune
         {
             base.OnHandleCreated(e);
             Native.EnableDarkTitleBar(Handle);
-            if (!_hotkeyRegistered && !_allowExit)
-            {
-                uint mods = Native.MOD_CONTROL | Native.MOD_SHIFT | Native.MOD_NOREPEAT;
-                _hotkeyRegistered = Native.RegisterHotKey(Handle, Native.HOTKEY_QUICK_PANEL, mods, (uint)Keys.O);
-                if (!_hotkeyRegistered)
-                    _hotkeyRegistered = Native.RegisterHotKey(Handle, Native.HOTKEY_QUICK_PANEL, Native.MOD_CONTROL | Native.MOD_SHIFT, (uint)Keys.O);
-            }
+            if (!_allowExit) RegisterAllHotkeys();
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
-            if (_hotkeyRegistered)
-            {
-                try { Native.UnregisterHotKey(Handle, Native.HOTKEY_QUICK_PANEL); } catch { }
-                _hotkeyRegistered = false;
-            }
+            UnregisterAllHotkeys();
             base.OnHandleDestroyed(e);
         }
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == Native.WM_HOTKEY && m.WParam.ToInt32() == Native.HOTKEY_QUICK_PANEL)
+            if (m.Msg == Native.WM_HOTKEY)
             {
-                ToggleQuickPanel();
-                return;
+                int id = m.WParam.ToInt32();
+                if (id == Native.HOTKEY_QUICK_PANEL)
+                {
+                    ToggleQuickPanel();
+                    return;
+                }
+                int slot = id - Native.HOTKEY_PRESET_BASE;
+                if (slot >= 0 && slot < Limits.PresetSlots)
+                {
+                    _controller.ActivatePresetSlot(slot);
+                    return;
+                }
             }
             if (m.Msg == Native.WM_DISPLAYCHANGE)
             {
@@ -377,6 +557,11 @@ namespace GameTune
 
         public void StartHiddenInTray()
         {
+            // Create the window handle even when starting in the tray so global hotkeys are registered.
+            if (!IsHandleCreated)
+            {
+                IntPtr handle = Handle;
+            }
             ShowInTaskbar = false;
             WindowState = FormWindowState.Normal;
             Hide();

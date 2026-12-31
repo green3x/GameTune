@@ -1,6 +1,14 @@
 using System;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("GameTune")]
+[assembly: AssemblyDescription("GameTune — настройка изображения для игр")]
+[assembly: AssemblyProduct("GameTune")]
+[assembly: AssemblyCompany("GameTune")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace GameTune
 {

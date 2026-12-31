@@ -34,9 +34,15 @@ namespace GameTune
         private FlatButton _btnDelete;
         private FlatButton _btnHotkey;
         private FlatButton _btnQuick;
+        private FlatButton _btnSettings;
         private FlatButton _btnTest;
         private FlatButton _btnResetMonitor;
         private readonly FlatButton[] _presetButtons = new FlatButton[4];
+        private ChipStrip _presetStrip;
+        private Label _lblPresetCaption;
+        private FlatButton _btnAddPreset;
+        private FlatButton _btnRenamePreset;
+        private FlatButton _btnDeletePreset;
 
         private Label _lblStatusTitle;
         private Label _lblStatusDetail;
@@ -55,10 +61,14 @@ namespace GameTune
 
         private NotifyIcon _tray;
         private ToolStripMenuItem _trayAuto;
+        private ToolStripMenuItem _trayQuick;
+        private ToolStripMenuItem _traySettings;
         private Icon _appIcon;
         private bool _allowExit;
         private bool _trayBalloonShown;
         private bool _hotkeyRegistered;
+        private readonly bool[] _presetHotkeyRegistered = new bool[Limits.PresetSlots];
+        private bool _presetHotkeysActive;
         private bool _syncing;
         private bool _displayChangeQueued;
         private bool _hidingToTray;
@@ -76,7 +86,7 @@ namespace GameTune
             _controller = controller;
 
             Text = "GameTune — настройка изображения для игр";
-            ClientSize = new Size(1280, 800);
+            ClientSize = new Size(1280, 840);
             MinimumSize = new Size(1160, 840);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Bg;
@@ -167,6 +177,7 @@ namespace GameTune
             _lblStatusTitle = MakeLabel("Ожидание игры", Theme.H3, Theme.Text, 16, 40, 228, 24, Theme.Panel);
             _statusCard.Controls.Add(_lblStatusTitle);
             _lblStatusDetail = MakeLabel("", Theme.Small, Theme.TextDim, 16, 64, 228, 48, Theme.Panel);
+            _lblStatusDetail.AutoEllipsis = false;
             _statusCard.Controls.Add(_lblStatusDetail);
 
             Panel sep = new Panel();
@@ -175,13 +186,13 @@ namespace GameTune
             sep.BackColor = Theme.BorderSoft;
             _statusCard.Controls.Add(sep);
 
-            Label hot = MakeLabel("Быстрая панель", Theme.Small, Theme.TextMuted, 16, 127, 120, 24, Theme.Panel);
+            Label hot = MakeLabel("Быстрая панель", Theme.Small, Theme.TextMuted, 16, 127, 108, 24, Theme.Panel);
             _statusCard.Controls.Add(hot);
             _btnHotkey = new FlatButton();
             _btnHotkey.Kind = ButtonKind.Chip;
-            _btnHotkey.Text = "Ctrl + Shift + O";
+            _btnHotkey.Text = "Ctrl+Shift+O";
             _btnHotkey.Font = Theme.TinyBold;
-            _btnHotkey.Bounds = new Rectangle(132, 125, 112, 24);
+            _btnHotkey.Bounds = new Rectangle(126, 125, 118, 24);
             _btnHotkey.BackColor = Theme.Panel;
             _btnHotkey.Click += delegate { ToggleQuickPanel(); };
             _statusCard.Controls.Add(_btnHotkey);
@@ -308,6 +319,7 @@ namespace GameTune
             l.ForeColor = color;
             l.BackColor = backColor;
             l.AutoSize = false;
+            l.AutoEllipsis = true;
             l.UseMnemonic = false;
             l.Bounds = new Rectangle(x, y, w, h);
             l.TextAlign = ContentAlignment.MiddleLeft;
