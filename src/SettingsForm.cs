@@ -74,7 +74,7 @@ namespace GameTune
             Theme.DrawRounded(g, r, 9f, fill, border, _capturing ? 1.5f : 1f);
 
             bool valid = _value != null && _value.IsValid;
-            string text = _capturing ? "Нажмите сочетание…" : (valid ? _value.ToDisplayString() : "Не задано");
+            string text = _capturing ? "Нажмите клавишу…" : (valid ? _value.ToDisplayString() : "Не задано");
             Color color = _capturing ? Theme.Accent : (valid ? Theme.Text : Theme.TextMuted);
             Rectangle textRect = new Rectangle(12, 0, Width - 24, Height);
             TextRenderer.DrawText(g, text, Font, textRect, color, Theme.LeftMiddle);
@@ -87,7 +87,7 @@ namespace GameTune
     public sealed class SettingsForm : Form
     {
         private const string DefaultHintText =
-            "Нажмите на поле и введите сочетание. Esc — отмена, Backspace — очистить.\n" +
+            "Нажмите на поле и нажмите клавишу или сочетание. Esc — отмена, Backspace — очистить.\n" +
             "Пресеты 1–9 работают при активной игре или тесте; «Цветокоррекция» — в любой момент.";
 
         private const int ColorFieldIndex = 1;
@@ -185,7 +185,7 @@ namespace GameTune
                 field.CaptureRequested += OnFieldCaptureRequested;
                 _fields[i] = field;
                 rowsPanel.Controls.Add(field);
-                _tips.SetToolTip(field, "Нажмите, чтобы назначить сочетание. Esc — отмена, Backspace — очистить.");
+                _tips.SetToolTip(field, "Нажмите, чтобы назначить клавишу или сочетание. Esc — отмена, Backspace — очистить.");
 
                 FlatButton clear = new FlatButton();
                 clear.Kind = ButtonKind.Ghost;
@@ -348,7 +348,7 @@ namespace GameTune
             _capturingField = field;
             field.BeginCapture();
             try { field.Focus(); } catch { }
-            SetHint("Нажмите нужное сочетание. Esc — отмена, Backspace — очистить.", Theme.Accent);
+            SetHint("Нажмите клавишу или сочетание. Esc — отмена, Backspace — очистить.", Theme.Accent);
         }
 
         private void OnClearHotkeyClick(object sender, EventArgs e)
@@ -425,14 +425,9 @@ namespace GameTune
                 if ((mods & Keys.Shift) != 0) hm |= HotkeyModifiers.Shift;
                 if ((mods & Keys.Alt) != 0) hm |= HotkeyModifiers.Alt;
 
-                if (hm == 0)
-                {
-                    SetHint("Нужен модификатор: Ctrl, Alt или Shift. Например, Ctrl + Alt + 1.", Theme.Warning);
-                    return true;
-                }
                 if (!Hotkey.IsBindableKey(code))
                 {
-                    SetHint("Клавиша " + Hotkey.KeyDisplayName(code) + " не подходит для сочетания. Попробуйте другую.", Theme.Warning);
+                    SetHint("Клавиша " + Hotkey.KeyDisplayName(code) + " не подходит для назначения. Попробуйте другую.", Theme.Warning);
                     return true;
                 }
 

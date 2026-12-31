@@ -75,7 +75,6 @@ namespace GameTune
             get
             {
                 if ((Modifiers & ~HotkeyModifiers.All) != 0) return false;
-                if ((Modifiers & HotkeyModifiers.All) == 0) return false;
                 return IsBindableKey((Keys)Key);
             }
         }

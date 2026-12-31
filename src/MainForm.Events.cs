@@ -320,12 +320,23 @@ namespace GameTune
         // Settings dialog and global hotkeys
         // ------------------------------------------------------------------
 
+        private bool _settingsOpen;
+
         private void ShowSettingsDialog()
         {
             if (_disposedOrDisposing()) return;
             using (SettingsForm dialog = new SettingsForm(_controller))
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                // Free our hotkeys so that already assigned keys can be captured in the dialog.
+                UnregisterAllHotkeys();
+                _settingsOpen = true;
+                DialogResult answer = dialog.ShowDialog(this);
+                _settingsOpen = false;
+                if (answer != DialogResult.OK)
+                {
+                    RegisterAllHotkeys();
+                    return;
+                }
 
                 bool auto = dialog.ResultAutoEnabled;
                 bool autostart = dialog.ResultStartWithWindows;
@@ -388,7 +399,7 @@ namespace GameTune
 
         private void UpdatePresetHotkeyRegistration()
         {
-            if (_disposedOrDisposing() || !IsHandleCreated) return;
+            if (_disposedOrDisposing() || !IsHandleCreated || _settingsOpen) return;
             bool wanted = !_allowExit && _controller.EffectiveProfile != null;
             if (wanted == _presetHotkeysActive) return;
             UnregisterPresetHotkeys();
@@ -507,6 +518,10 @@ namespace GameTune
                 ShowSettingsDialog();
             };
             _trayMenu.Items.Add(_traySettings);
+
+            ToolStripMenuItem update = new ToolStripMenuItem("Проверить обновления");
+            update.Click += delegate { CheckForUpdates(true); };
+            _trayMenu.Items.Add(update);
             _trayMenu.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem exit = new ToolStripMenuItem("Выход");
@@ -518,7 +533,62 @@ namespace GameTune
             _tray.Text = "GameTune";
             _tray.ContextMenuStrip = _trayMenu;
             _tray.DoubleClick += delegate { ShowMainWindow(); };
+            _tray.BalloonTipClicked += delegate
+            {
+                if (_updateBalloon) OpenReleasesPage();
+                _updateBalloon = false;
+            };
+            _tray.BalloonTipClosed += delegate { _updateBalloon = false; };
             _tray.Visible = true;
+        }
+
+        private bool _updateChecked;
+        private bool _updateBalloon;
+
+        private void CheckForUpdates(bool manual)
+        {
+            UpdateChecker.CheckAsync(delegate(UpdateResult result)
+            {
+                if (_disposedOrDisposing() || !IsHandleCreated) return;
+                try { BeginInvoke(new MethodInvoker(delegate { ShowUpdateResult(result, manual); })); }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        private void ShowUpdateResult(UpdateResult result, bool manual)
+        {
+            if (_disposedOrDisposing() || _allowExit) return;
+
+            if (!manual)
+            {
+                // Startup check: stay silent unless there is something new, and never steal focus from a game.
+                if (result.IsNewer && _tray != null)
+                {
+                    _updateBalloon = true;
+                    _tray.ShowBalloonTip(5000, "GameTune", "Доступна версия " + result.Latest + ". Нажмите, чтобы открыть страницу загрузки.", ToolTipIcon.Info);
+                }
+                return;
+            }
+
+            if (result.Error != null)
+            {
+                MessageBox.Show(result.Error, "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            else if (!result.IsNewer)
+            {
+                MessageBox.Show("Установлена актуальная версия " + UpdateChecker.Current + ".", "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else if (MessageBox.Show("Доступна версия " + result.Latest + " (у вас " + UpdateChecker.Current + "). Открыть страницу загрузки?",
+                "GameTune", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                OpenReleasesPage();
+            }
+        }
+
+        private static void OpenReleasesPage()
+        {
+            try { System.Diagnostics.Process.Start(UpdateChecker.ReleasesPage); }
+            catch (Exception ex) { SettingsStore.Log("Не удалось открыть страницу релизов: " + ex.Message); }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -526,6 +596,11 @@ namespace GameTune
             base.OnHandleCreated(e);
             Native.EnableDarkTitleBar(Handle);
             if (!_allowExit) RegisterAllHotkeys();
+            if (!_updateChecked)
+            {
+                _updateChecked = true;
+                CheckForUpdates(false);
+            }
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
