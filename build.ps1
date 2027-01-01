@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $files = @(
     "Models.cs", "Hotkeys.cs", "Native.cs", "NvapiDvc.cs", "DisplayEngine.cs", "DisplayBackupStore.cs",
     "SettingsStore.cs", "AutostartManager.cs", "AppController.cs", "Theme.cs", "Controls.cs", "Cards.cs",
-    "MainForm.cs", "MainForm.Parts.cs", "MainForm.Events.cs", "QuickPanelForm.cs", "SettingsForm.cs", "UpdateChecker.cs", "Program.cs"
+    "MainForm.cs", "MainForm.Parts.cs", "MainForm.Events.cs", "QuickPanelForm.cs", "SettingsForm.cs", "ProfileTransfer.cs", "UpdateChecker.cs", "Program.cs"
 ) | ForEach-Object { Join-Path $src $_ }
 
 $refs = @(

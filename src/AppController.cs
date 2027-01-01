@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Windows.Forms;
 
 namespace GameTune
@@ -62,9 +64,12 @@ namespace GameTune
         private bool _started;
         private bool _disposed;
         private string _lastGameSignature = "";
+        private readonly string _ownExecutableName;
 
         public AppController()
         {
+            try { _ownExecutableName = Process.GetCurrentProcess().ProcessName + ".exe"; }
+            catch { _ownExecutableName = ""; }
             bool hadUncleanSession = DisplayBackupStore.HasDirtySession();
             Engine = new DisplayEngine(hadUncleanSession);
             if (hadUncleanSession) DisplayBackupStore.ClearSessionActive();
@@ -189,14 +194,7 @@ namespace GameTune
             Profile chosen = null;
 
             if (Settings.AutoEnabled)
-            {
-                Profile fg = FindEnabledProfileByExecutable(foregroundExe);
-                if (fg != null) chosen = fg;
-                else if (ActiveGameProfile != null && ActiveGameProfile.Enabled && AnyExecutableRunning(ActiveGameProfile, running))
-                    chosen = ActiveGameProfile;
-                else
-                    chosen = FindFirstRunningProfile(running);
-            }
+                chosen = DecideAutoProfile(foregroundExe, running, ActiveGameProfile);
 
             string signature = BuildRunningSignature(running, foregroundExe);
             if (chosen != null && chosen == ActiveGameProfile && signature == _lastGameSignature)
@@ -221,6 +219,40 @@ namespace GameTune
             {
                 _lastGameSignature = signature;
             }
+        }
+
+        /// <summary>
+        /// Chooses the game profile for the current foreground/running process snapshot.
+        /// In focus-only mode a running but unfocused game is dropped, except while one of
+        /// GameTune's own windows (main window or quick panel) is in the foreground.
+        /// </summary>
+        public Profile DecideAutoProfile(string foregroundExe, HashSet<string> running, Profile currentGameProfile)
+        {
+            if (running == null) running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Profile fg = FindEnabledProfileByExecutable(foregroundExe);
+            if (fg != null) return fg;
+
+            if (Settings.ApplyOnlyWhenFocused)
+            {
+                // The game is running but not in the foreground: drop its profile.
+                // While one of GameTune's own windows has focus (main window or the
+                // quick panel over the game), keep the current game profile so it can
+                // still be tuned.
+                if (IsOwnExecutable(foregroundExe) && currentGameProfile != null
+                    && currentGameProfile.Enabled && AnyExecutableRunning(currentGameProfile, running))
+                    return currentGameProfile;
+                return null;
+            }
+
+            if (currentGameProfile != null && currentGameProfile.Enabled && AnyExecutableRunning(currentGameProfile, running))
+                return currentGameProfile;
+            return FindFirstRunningProfile(running);
+        }
+
+        private bool IsOwnExecutable(string exeName)
+        {
+            return !string.IsNullOrEmpty(_ownExecutableName) && !string.IsNullOrEmpty(exeName)
+                && string.Equals(exeName, _ownExecutableName, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string BuildRunningSignature(HashSet<string> running, string foregroundExe)
@@ -309,6 +341,24 @@ namespace GameTune
             SaveNow();
             RaiseStateChanged();
             if (enabled) PollGames();
+        }
+
+        public void SetApplyOnlyWhenFocused(bool enabled)
+        {
+            if (Settings.ApplyOnlyWhenFocused == enabled) return;
+            Settings.ApplyOnlyWhenFocused = enabled;
+            SaveNow();
+            if (Settings.AutoEnabled) PollGames();
+            RaiseStateChanged();
+            RaiseSettingsChanged();
+        }
+
+        public void SetAutoCheckUpdates(bool enabled)
+        {
+            if (Settings.AutoCheckUpdates == enabled) return;
+            Settings.AutoCheckUpdates = enabled;
+            SaveNow();
+            RaiseSettingsChanged();
         }
 
         public void TogglePreview()
@@ -528,7 +578,27 @@ namespace GameTune
 
         public Profile AddProfile()
         {
-            Profile p = CreateBlankProfile(MakeUniqueProfileName("Новая игра"));
+            return AddProfileInternal(MakeUniqueProfileName("Новая игра"), null);
+        }
+
+        /// <summary>
+        /// Creates a profile bound to a running executable chosen from the process picker.
+        /// </summary>
+        public Profile AddProfileForExecutable(string rawExe)
+        {
+            string exe = Profile.NormalizeExecutableName(rawExe);
+            if (exe.Length == 0 || FindProfileByExecutable(exe) != null) return AddProfile();
+            string baseName = "";
+            try { baseName = Path.GetFileNameWithoutExtension(exe); }
+            catch { baseName = ""; }
+            if (string.IsNullOrEmpty(baseName)) baseName = "Новая игра";
+            return AddProfileInternal(MakeUniqueProfileName(baseName), exe);
+        }
+
+        private Profile AddProfileInternal(string name, string exe)
+        {
+            Profile p = CreateBlankProfile(name);
+            if (!string.IsNullOrEmpty(exe) && !p.MatchesExecutable(exe)) p.Executables.Add(exe);
             Settings.Profiles.Insert(0, p);
             SelectedProfile = p;
             Settings.SelectedProfileId = p.Id;
@@ -541,6 +611,7 @@ namespace GameTune
             RaiseProfilesListChanged();
             RaiseSelectionChanged();
             RaiseStateChanged();
+            if (Settings.AutoEnabled) PollGames();
             return p;
         }
 
@@ -633,6 +704,24 @@ namespace GameTune
         }
 
         /// <summary>
+        /// Running windowed processes that are not yet bound to any profile, for the new-game picker.
+        /// </summary>
+        public List<RunningWindowProcess> GetRunningProcessesForNewProfile()
+        {
+            List<RunningWindowProcess> all = Native.GetRunningWindowProcesses();
+            List<RunningWindowProcess> result = new List<RunningWindowProcess>();
+            for (int i = 0; i < all.Count; i++)
+            {
+                RunningWindowProcess p = all[i];
+                if (p == null || string.IsNullOrEmpty(p.Executable)) continue;
+                if (IsOwnExecutable(p.Executable)) continue;
+                if (FindProfileByExecutable(p.Executable) != null) continue;
+                result.Add(p);
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Adds an executable to the profile. Returns false if it is already bound to another profile
         /// (conflictOwner is set in that case) or already present in this profile.
         /// </summary>
@@ -702,6 +791,128 @@ namespace GameTune
             RaiseProfilesListChanged();
             RaiseStateChanged();
             if (Settings.AutoEnabled) PollGames();
+        }
+
+        /// <summary>
+        /// Re-applies the effective profile after sleep/hibernate or workstation unlock.
+        /// Windows and display drivers may reset the gamma ramp and Digital Vibrance during
+        /// these transitions, so cached display state is invalidated and everything is
+        /// written back to the monitors even if the active profile did not change.
+        /// </summary>
+        public void HandleResume()
+        {
+            if (_disposed) return;
+            Engine.InvalidateCachedState();
+            Engine.RefreshMonitors();
+            EnsureMonitorSettings();
+            if (Settings.AutoEnabled) PollGames();
+            ReapplyEffective();
+            SaveDebounced();
+            RaiseMonitorsChanged();
+            RaiseProfilesListChanged();
+            RaiseStateChanged();
+        }
+
+        public string ExportProfilesJson()
+        {
+            return ProfileTransfer.Serialize(Settings.Profiles, Engine.Monitors);
+        }
+
+        /// <summary>
+        /// Imports profiles from an exported JSON bundle (or a settings.json file).
+        /// Profiles matching an existing one by id, name or executable replace it in place;
+        /// other profiles are added. Per-monitor settings are remapped to local monitors.
+        /// </summary>
+        public int ImportProfilesJson(string json, out int added, out int updated)
+        {
+            added = 0;
+            updated = 0;
+            List<ExportMonitor> exportedMonitors;
+            List<Profile> imported = ProfileTransfer.Deserialize(json, out exportedMonitors);
+            List<Profile> targets = new List<Profile>();
+            for (int i = 0; i < imported.Count; i++)
+            {
+                Profile p = imported[i];
+                if (p == null) continue;
+                p.Normalize();
+                ProfileTransfer.RemapMonitors(p, exportedMonitors, Engine.Monitors);
+
+                Profile target = FindImportTarget(p);
+                if (target != null)
+                {
+                    p.Id = target.Id;
+                    target.Name = p.Name;
+                    target.Enabled = p.Enabled;
+                    target.Executables = new List<string>(p.Executables);
+                    target.Presets = new List<ProfilePreset>(p.Presets);
+                    target.ActivePresetId = p.ActivePresetId;
+                    target.Monitors = new List<MonitorSetting>();
+                    updated++;
+                }
+                else
+                {
+                    if (string.IsNullOrEmpty(p.Id) || Settings.FindProfile(p.Id) != null)
+                        p.Id = Guid.NewGuid().ToString("N");
+                    p.Name = MakeUniqueProfileName(p.Name);
+                    Settings.Profiles.Insert(0, p);
+                    target = p;
+                    added++;
+                }
+                if (!targets.Contains(target)) targets.Add(target);
+            }
+            if (targets.Count == 0) throw new FormatException("В файле нет профилей.");
+
+            // Imported bindings win over other profiles, and earlier imported profiles
+            // win over later duplicates inside the same file.
+            for (int t = 0; t < targets.Count; t++)
+            {
+                Profile target = targets[t];
+                for (int e = 0; e < target.Executables.Count; e++)
+                {
+                    string exe = target.Executables[e];
+                    for (int otherIndex = 0; otherIndex < Settings.Profiles.Count; otherIndex++)
+                    {
+                        Profile other = Settings.Profiles[otherIndex];
+                        if (other == target) continue;
+                        for (int j = other.Executables.Count - 1; j >= 0; j--)
+                            if (string.Equals(other.Executables[j], exe, StringComparison.OrdinalIgnoreCase))
+                                other.Executables.RemoveAt(j);
+                    }
+                }
+            }
+
+            EnsureMonitorSettings();
+            SelectedProfile = targets[0];
+            Settings.SelectedProfileId = SelectedProfile.Id;
+            if (PreviewProfile != null && ActiveGameProfile == null) PreviewProfile = SelectedProfile;
+            ReapplyEffective();
+            SaveNow();
+            RaiseProfilesListChanged();
+            RaiseSelectionChanged();
+            RaiseStateChanged();
+            if (Settings.AutoEnabled) PollGames();
+            return targets.Count;
+        }
+
+        private Profile FindImportTarget(Profile imported)
+        {
+            if (imported == null) return null;
+            if (!string.IsNullOrEmpty(imported.Id))
+            {
+                Profile byId = Settings.FindProfile(imported.Id);
+                if (byId != null) return byId;
+            }
+            for (int i = 0; i < Settings.Profiles.Count; i++)
+            {
+                if (string.Equals(Settings.Profiles[i].Name, imported.Name, StringComparison.OrdinalIgnoreCase))
+                    return Settings.Profiles[i];
+            }
+            for (int e = 0; e < imported.Executables.Count; e++)
+            {
+                Profile owner = FindProfileByExecutable(imported.Executables[e]);
+                if (owner != null) return owner;
+            }
+            return null;
         }
 
         public bool SetStartWithWindows(bool enabled)

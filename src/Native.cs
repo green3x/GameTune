@@ -12,6 +12,13 @@ namespace GameTune
     {
         public const int WM_HOTKEY = 0x0312;
         public const int WM_DISPLAYCHANGE = 0x007E;
+        public const int WM_POWERBROADCAST = 0x0218;
+        public const int WM_WTSSESSION_CHANGE = 0x02B1;
+        public const int PBT_APMRESUMECRITICAL = 0x0006;
+        public const int PBT_APMRESUMESUSPEND = 0x0007;
+        public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
+        public const int WTS_SESSION_UNLOCK = 0x8;
+        public const int NOTIFY_FOR_THIS_SESSION = 0;
         public const uint MOD_ALT = 0x0001;
         public const uint MOD_CONTROL = 0x0002;
         public const uint MOD_SHIFT = 0x0004;
@@ -76,6 +83,213 @@ namespace GameTune
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        public static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int dwFlags);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        public static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+
+        // ------------------------------------------------------------------
+        // Display Configuration API (HDR / advanced colour detection)
+        // ------------------------------------------------------------------
+
+        private const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
+        private const int ERROR_INSUFFICIENT_BUFFER = 122;
+        private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
+        private const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
+        private const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID
+        {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_RATIONAL
+        {
+            public uint Numerator;
+            public uint Denominator;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_PATH_SOURCE_INFO
+        {
+            public LUID adapterId;
+            public uint id;
+            public uint modeInfoIdx;
+            public uint statusFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_PATH_TARGET_INFO
+        {
+            public LUID adapterId;
+            public uint id;
+            public uint modeInfoIdx;
+            public uint outputTechnology;
+            public uint rotation;
+            public uint scaling;
+            public DISPLAYCONFIG_RATIONAL refreshRate;
+            public uint scanLineOrdering;
+            public int targetAvailable;
+            public uint statusFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_PATH_INFO
+        {
+            public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+            public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
+            public uint flags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_MODE_INFO
+        {
+            public uint infoType;
+            public uint id;
+            public LUID adapterId;
+            public uint u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_DEVICE_INFO_HEADER
+        {
+            public uint type;
+            public uint size;
+            public LUID adapterId;
+            public uint id;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAYCONFIG_TARGET_DEVICE_NAME
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            public uint flags;
+            public uint outputTechnology;
+            public ushort edidManufactureId;
+            public ushort edidProductCodeId;
+            public uint connectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAYCONFIG_SOURCE_DEVICE_NAME
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DISPLAYCONFIG_ADVANCED_COLOR_INFO
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            public uint value;
+            public uint colorEncoding;
+            public uint bitsPerColorChannel;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+        [DllImport("user32.dll")]
+        private static extern int QueryDisplayConfig(uint flags, ref uint numPathArrayElements,
+            [Out] DISPLAYCONFIG_PATH_INFO[] pathInfoArray, ref uint numModeInfoArrayElements,
+            [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray, out uint currentTopologyId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "DisplayConfigGetDeviceInfo")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME packet);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "DisplayConfigGetDeviceInfo")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME packet);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "DisplayConfigGetDeviceInfo")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_ADVANCED_COLOR_INFO packet);
+
+        /// <summary>
+        /// Returns identifiers (monitor device path, GDI device name and friendly name) of displays
+        /// with Windows HDR / advanced colour currently enabled. Empty set when unsupported.
+        /// </summary>
+        public static HashSet<string> GetHdrEnabledDisplays()
+        {
+            HashSet<string> result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                uint pathCount;
+                uint modeCount;
+                int status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out pathCount, out modeCount);
+                if (status != 0 || pathCount == 0) return result;
+
+                DISPLAYCONFIG_PATH_INFO[] paths = null;
+                int actualPaths = 0;
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
+                    DISPLAYCONFIG_MODE_INFO[] modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
+                    uint pc = pathCount;
+                    uint mc = modeCount;
+                    uint topologyId;
+                    status = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pc, paths, ref mc, modes, out topologyId);
+                    if (status == 0)
+                    {
+                        actualPaths = (int)pc;
+                        break;
+                    }
+                    if (status != ERROR_INSUFFICIENT_BUFFER) return result;
+                    status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out pathCount, out modeCount);
+                    if (status != 0 || pathCount == 0) return result;
+                }
+                if (paths == null || actualPaths <= 0) return result;
+
+                for (int i = 0; i < actualPaths && i < paths.Length; i++)
+                {
+                    DISPLAYCONFIG_PATH_INFO path = paths[i];
+                    DISPLAYCONFIG_ADVANCED_COLOR_INFO color = new DISPLAYCONFIG_ADVANCED_COLOR_INFO();
+                    color.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+                    color.header.size = (uint)Marshal.SizeOf(typeof(DISPLAYCONFIG_ADVANCED_COLOR_INFO));
+                    color.header.adapterId = path.targetInfo.adapterId;
+                    color.header.id = path.targetInfo.id;
+                    if (DisplayConfigGetDeviceInfo(ref color) != 0) continue;
+                    if ((color.value & 2u) == 0) continue; // advancedColorEnabled
+
+                    DISPLAYCONFIG_TARGET_DEVICE_NAME target = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
+                    target.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                    target.header.size = (uint)Marshal.SizeOf(typeof(DISPLAYCONFIG_TARGET_DEVICE_NAME));
+                    target.header.adapterId = path.targetInfo.adapterId;
+                    target.header.id = path.targetInfo.id;
+                    target.monitorFriendlyDeviceName = "";
+                    target.monitorDevicePath = "";
+                    if (DisplayConfigGetDeviceInfo(ref target) == 0)
+                    {
+                        string devicePath = (target.monitorDevicePath ?? "").Trim();
+                        if (devicePath.Length > 0) result.Add(devicePath);
+                        string friendly = (target.monitorFriendlyDeviceName ?? "").Trim();
+                        if (friendly.Length > 0) result.Add(friendly);
+                    }
+
+                    DISPLAYCONFIG_SOURCE_DEVICE_NAME source = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                    source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                    source.header.size = (uint)Marshal.SizeOf(typeof(DISPLAYCONFIG_SOURCE_DEVICE_NAME));
+                    source.header.adapterId = path.sourceInfo.adapterId;
+                    source.header.id = path.sourceInfo.id;
+                    source.viewGdiDeviceName = "";
+                    if (DisplayConfigGetDeviceInfo(ref source) == 0)
+                    {
+                        string gdiName = (source.viewGdiDeviceName ?? "").Trim();
+                        if (gdiName.Length > 0) result.Add(gdiName);
+                    }
+                }
+            }
+            catch
+            {
+                // Older Windows versions do not expose advanced colour information.
+            }
+            return result;
+        }
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct PROCESSENTRY32
         {
@@ -136,6 +350,68 @@ namespace GameTune
             {
                 return "";
             }
+        }
+
+        private static readonly string[] IgnoredWindowExecutables = new string[]
+        {
+            "explorer.exe", "ApplicationFrameHost.exe", "ShellExperienceHost.exe",
+            "StartMenuExperienceHost.exe", "SearchHost.exe", "TextInputHost.exe",
+            "SystemSettings.exe", "LockApp.exe", "GameTune.exe"
+        };
+
+        /// <summary>
+        /// Returns running processes that own a visible top-level window (one entry per executable),
+        /// excluding Windows shell hosts and GameTune itself.
+        /// </summary>
+        public static List<RunningWindowProcess> GetRunningWindowProcesses()
+        {
+            List<RunningWindowProcess> result = new List<RunningWindowProcess>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int ownPid = Process.GetCurrentProcess().Id;
+            Process[] processes;
+            try { processes = Process.GetProcesses(); }
+            catch { return result; }
+
+            for (int i = 0; i < processes.Length; i++)
+            {
+                Process p = processes[i];
+                try
+                {
+                    if (p.Id == ownPid) continue;
+                    if (p.MainWindowHandle == IntPtr.Zero) continue;
+                    string title = (p.MainWindowTitle ?? "").Trim();
+                    if (title.Length == 0) continue;
+                    string exe = p.ProcessName + ".exe";
+                    bool ignored = false;
+                    for (int j = 0; j < IgnoredWindowExecutables.Length; j++)
+                    {
+                        if (string.Equals(exe, IgnoredWindowExecutables[j], StringComparison.OrdinalIgnoreCase))
+                        {
+                            ignored = true;
+                            break;
+                        }
+                    }
+                    if (ignored || seen.Contains(exe)) continue;
+                    seen.Add(exe);
+                    RunningWindowProcess item = new RunningWindowProcess();
+                    item.Executable = exe;
+                    item.Title = title;
+                    result.Add(item);
+                }
+                catch { }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            }
+
+            result.Sort(delegate(RunningWindowProcess a, RunningWindowProcess b)
+            {
+                int c = string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase);
+                if (c != 0) return c;
+                return string.Compare(a.Executable, b.Executable, StringComparison.OrdinalIgnoreCase);
+            });
+            return result;
         }
 
         public static void EnableDarkTitleBar(IntPtr handle)
@@ -281,5 +557,11 @@ namespace GameTune
             if (parts.Length >= 2 && parts[1].Length > 0) return parts[1].Trim();
             return "";
         }
+    }
+
+    public sealed class RunningWindowProcess
+    {
+        public string Executable = "";
+        public string Title = "";
     }
 }

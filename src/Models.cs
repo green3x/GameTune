@@ -39,6 +39,7 @@ namespace GameTune
         public bool IsPrimary;
 
         // Runtime-only state filled by DisplayEngine.
+        public bool HdrEnabled;
         public bool DvcSupported;
         public int DvcMinLevel;
         public int DvcMaxLevel;
@@ -346,6 +347,8 @@ namespace GameTune
     {
         public int Version = 2;
         public bool AutoEnabled = true;
+        public bool ApplyOnlyWhenFocused = false;
+        public bool AutoCheckUpdates = true;
         public bool StartWithWindows = false;
         public string SelectedProfileId = "";
         public Hotkey QuickPanelHotkey = Hotkey.DefaultQuickPanel();

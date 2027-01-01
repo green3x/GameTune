@@ -111,6 +111,13 @@ namespace GameTune
 
             BuildPresetRow();
 
+            _lblHdrWarning = MakeLabel("HDR включён: гамма-коррекция в этом режиме обычно не действует.",
+                Theme.SmallBold, Theme.Warning, 24, h - 104, Math.Max(200, w - 48), 28, Theme.Panel);
+            _lblHdrWarning.AutoEllipsis = false;
+            _lblHdrWarning.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _lblHdrWarning.Visible = false;
+            _editorCard.Controls.Add(_lblHdrWarning);
+
             string[] names = new string[] { "Яркость", "Контрастность", "Гамма", "Температура", "Digital Vibrance" };
             for (int i = 0; i < 5; i++)
             {
@@ -508,6 +515,7 @@ namespace GameTune
                 MonitorSetting setting = mon == null || SelectedProfile == null ? null : _controller.GetMonitorSetting(SelectedProfile, mon);
                 bool hasMonitor = mon != null && setting != null;
                 bool monitorEnabled = hasMonitor && setting.Enabled;
+                if (_lblHdrWarning != null) _lblHdrWarning.Visible = hasMonitor && mon.HdrEnabled;
 
                 if (!hasMonitor)
                 {
@@ -717,7 +725,10 @@ namespace GameTune
             {
                 _lblStatusTitle.Text = "В игре: " + active.Name;
                 _lblStatusTitle.ForeColor = Theme.Accent;
-                _lblStatusDetail.Text = "Пресет «" + activePresetName + "» применён. После выхода из игры изображение вернётся к исходному.";
+                _lblStatusDetail.Text = "Пресет «" + activePresetName + "» применён."
+                    + (_controller.Settings.ApplyOnlyWhenFocused
+                        ? " Профиль действует, пока окно игры в фокусе."
+                        : " После выхода из игры изображение вернётся к исходному.");
                 _lblInfoDetail.Text = "«" + active.Name + "» · пресет «" + activePresetName + "» применён · после выхода — исходные настройки";
                 _btnTest.Enabled = false;
                 _btnTest.Kind = ButtonKind.Secondary;
@@ -756,7 +767,9 @@ namespace GameTune
             {
                 _lblStatusTitle.Text = "Ожидание игры";
                 _lblStatusTitle.ForeColor = Theme.Text;
-                _lblStatusDetail.Text = "Профиль включится при запуске игры и выключится после выхода.";
+                _lblStatusDetail.Text = _controller.Settings.ApplyOnlyWhenFocused
+                    ? "Профиль действует, только пока окно игры в фокусе; при Alt+Tab вернётся исходное изображение."
+                    : "Профиль включится при запуске игры и выключится после выхода.";
                 _lblInfoDetail.Text = "Настройки применяются отдельно к каждому монитору";
                 _btnTest.Enabled = true;
                 _btnTest.Kind = ButtonKind.Primary;

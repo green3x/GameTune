@@ -474,6 +474,15 @@ namespace GameTune
                     _lblStatus.Text = "Тест · пресет «" + presetName + "» · при закрытии панели настройки вернутся";
                 else
                     _lblStatus.Text = "Тест · пресет «" + presetName + "» · изменения применяются сразу";
+                if (_controller.ColorEnabled && mon != null && mon.HdrEnabled)
+                {
+                    _lblStatus.Text = "HDR включён: гамма-коррекция обычно не действует";
+                    _lblStatus.ForeColor = Theme.Warning;
+                }
+                else
+                {
+                    _lblStatus.ForeColor = Theme.TextDim;
+                }
                 _tips.SetToolTip(_lblStatus, _lblStatus.Text);
 
                 if (!has)

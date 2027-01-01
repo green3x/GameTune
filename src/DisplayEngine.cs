@@ -133,10 +133,12 @@ namespace GameTune
             }
             for (int i = 0; i < stale.Count; i++) ReleaseDc(stale[i]);
 
+            HashSet<string> hdrDisplays = Native.GetHdrEnabledDisplays();
             _monitors.Clear();
             for (int i = 0; i < snapshot.Monitors.Count; i++)
             {
                 MonitorInfo m = snapshot.Monitors[i];
+                m.HdrEnabled = hdrDisplays.Contains(m.StableId ?? "") || hdrDisplays.Contains(m.DeviceName ?? "");
                 EnsureBaseline(m);
                 AttachNvapi(m);
                 _monitors.Add(m);
@@ -196,6 +198,18 @@ namespace GameTune
                 m.DvcMaxLevel = Limits.DvcMaxLevel;
                 m.DvcBaselineLevel = 0;
             }
+        }
+
+        /// <summary>
+        /// Drops cached display contexts and applied DVC levels so the next apply forces the
+        /// driver to accept the ramp and vibrance again (used after sleep and workstation unlock,
+        /// when Windows or the display driver may have reset them behind our back).
+        /// </summary>
+        public void InvalidateCachedState()
+        {
+            _lastDvc.Clear();
+            List<string> names = new List<string>(_dcsByDevice.Keys);
+            for (int i = 0; i < names.Count; i++) ReleaseDc(names[i]);
         }
 
         public MonitorSetting GetAppliedSetting(Profile profile, MonitorInfo m)

@@ -30,6 +30,8 @@ namespace GameTune
         private ToggleSwitch _tglMonitorEnabled;
         private ToggleSwitch _tglAutostart;
         private FlatButton _btnAddProfile;
+        private FlatButton _btnExportProfiles;
+        private FlatButton _btnImportProfiles;
         private FlatButton _btnAddExe;
         private FlatButton _btnDelete;
         private FlatButton _btnHotkey;
@@ -55,6 +57,7 @@ namespace GameTune
         private Label _lblNoExe;
         private Label _lblInfoTitle;
         private Label _lblInfoDetail;
+        private Label _lblHdrWarning;
         private readonly Label[] _rowLabels = new Label[5];
         private readonly NumericValueBox[] _valueBoxes = new NumericValueBox[5];
         private readonly ModernSlider[] _sliders = new ModernSlider[5];
@@ -73,6 +76,8 @@ namespace GameTune
         private bool _presetHotkeysActive;
         private bool _syncing;
         private bool _displayChangeQueued;
+        private bool _resumeQueued;
+        private Timer _resumeTimer;
         private bool _hidingToTray;
         private string _selectedMonitorId = "";
 
@@ -227,6 +232,24 @@ namespace GameTune
             _btnAddProfile.Click += OnAddProfileClick;
             _sidebar.Controls.Add(_btnAddProfile);
 
+            _btnExportProfiles = new FlatButton();
+            _btnExportProfiles.Kind = ButtonKind.Ghost;
+            _btnExportProfiles.Text = "Экспорт";
+            _btnExportProfiles.Font = Theme.SmallBold;
+            _btnExportProfiles.BackColor = Theme.Sidebar;
+            _btnExportProfiles.Click += OnExportProfilesClick;
+            _sidebar.Controls.Add(_btnExportProfiles);
+            _tips.SetToolTip(_btnExportProfiles, "Сохранить все профили и их настройки в файл .json");
+
+            _btnImportProfiles = new FlatButton();
+            _btnImportProfiles.Kind = ButtonKind.Ghost;
+            _btnImportProfiles.Text = "Импорт";
+            _btnImportProfiles.Font = Theme.SmallBold;
+            _btnImportProfiles.BackColor = Theme.Sidebar;
+            _btnImportProfiles.Click += OnImportProfilesClick;
+            _sidebar.Controls.Add(_btnImportProfiles);
+            _tips.SetToolTip(_btnImportProfiles, "Загрузить профили из файла .json (настройки мониторов подстроятся под текущие мониторы)");
+
             _lblAutostart = MakeLabel("Запускать с Windows", Theme.Small, Theme.TextDim, 22, 712, 190, 24, Theme.Sidebar);
             _sidebar.Controls.Add(_lblAutostart);
             _tglAutostart = new ToggleSwitch();
@@ -247,8 +270,11 @@ namespace GameTune
             _lblAutostart.Location = new Point(22, bottomRowY);
             _tglAutostart.Location = new Point(234, bottomRowY);
             _btnAddProfile.Location = new Point(18, bottomRowY - 52);
+            int transferY = bottomRowY - 52 - 40;
+            if (_btnExportProfiles != null) _btnExportProfiles.Bounds = new Rectangle(18, transferY, 126, 32);
+            if (_btnImportProfiles != null) _btnImportProfiles.Bounds = new Rectangle(152, transferY, 126, 32);
             int listTop = 292;
-            int listBottom = bottomRowY - 66;
+            int listBottom = transferY - 10;
             int listHeight = Math.Max(80, listBottom - listTop);
             _profileListHost.Bounds = new Rectangle(18, listTop, 260, listHeight);
         }

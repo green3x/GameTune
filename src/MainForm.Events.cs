@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace GameTune
@@ -139,7 +140,14 @@ namespace GameTune
 
         private void OnAddProfileClick(object sender, EventArgs e)
         {
-            _controller.AddProfile();
+            if (_disposedOrDisposing()) return;
+            List<RunningWindowProcess> running = _controller.GetRunningProcessesForNewProfile();
+            using (ProcessPickerDialog picker = new ProcessPickerDialog(running))
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                if (picker.SelectedProcess != null) _controller.AddProfileForExecutable(picker.SelectedProcess.Executable);
+                else _controller.AddProfile();
+            }
             ScrollSelectedProfileIntoView();
             BeginInvoke(new MethodInvoker(delegate
             {
@@ -147,6 +155,61 @@ namespace GameTune
                 _txtName.Focus();
                 _txtName.SelectAll();
             }));
+        }
+
+        private void OnExportProfilesClick(object sender, EventArgs e)
+        {
+            if (_disposedOrDisposing()) return;
+            using (SaveFileDialog dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Экспорт профилей GameTune";
+                dialog.Filter = "Профили GameTune (*.json)|*.json|Все файлы (*.*)|*.*";
+                dialog.FileName = "GameTune-profiles.json";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string json = _controller.ExportProfilesJson();
+                    File.WriteAllText(dialog.FileName, json, new UTF8Encoding(false));
+                    int count = _controller.Settings.Profiles.Count;
+                    MessageBox.Show(this, "Экспортировано профилей: " + count.ToString() + ".\nФайл: " + dialog.FileName,
+                        "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Не удалось экспортировать профили:\n" + ex.Message,
+                        "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void OnImportProfilesClick(object sender, EventArgs e)
+        {
+            if (_disposedOrDisposing()) return;
+            using (OpenFileDialog dialog = new OpenFileDialog())
+            {
+                dialog.Title = "Импорт профилей GameTune";
+                dialog.Filter = "Профили GameTune (*.json)|*.json|Все файлы (*.*)|*.*";
+                dialog.CheckFileExists = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string json = File.ReadAllText(dialog.FileName, Encoding.UTF8);
+                    int added, updated;
+                    int total = _controller.ImportProfilesJson(json, out added, out updated);
+                    ScrollSelectedProfileIntoView();
+                    MessageBox.Show(this, "Импортировано профилей: " + total.ToString()
+                            + " (добавлено: " + added.ToString() + ", обновлено: " + updated.ToString() + ").\n"
+                            + "Настройки мониторов подстроены под подключённые сейчас мониторы.",
+                        "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Не удалось импортировать профили:\n" + ex.Message,
+                        "GameTune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
         }
 
         private void OnDeleteProfileClick(object sender, EventArgs e)
@@ -340,9 +403,13 @@ namespace GameTune
 
                 bool auto = dialog.ResultAutoEnabled;
                 bool autostart = dialog.ResultStartWithWindows;
+                bool focusOnly = dialog.ResultApplyOnlyWhenFocused;
+                bool autoCheckUpdates = dialog.ResultAutoCheckUpdates;
 
                 _controller.SetGlobalHotkeys(dialog.ResultQuickHotkey, dialog.ResultColorToggleHotkey, dialog.ResultPresetHotkeys);
                 if (_controller.Settings.AutoEnabled != auto) _controller.SetAutoEnabled(auto);
+                if (_controller.Settings.ApplyOnlyWhenFocused != focusOnly) _controller.SetApplyOnlyWhenFocused(focusOnly);
+                if (_controller.Settings.AutoCheckUpdates != autoCheckUpdates) _controller.SetAutoCheckUpdates(autoCheckUpdates);
                 if (_controller.Settings.StartWithWindows != autostart)
                 {
                     if (!_controller.SetStartWithWindows(autostart))
@@ -595,18 +662,50 @@ namespace GameTune
         {
             base.OnHandleCreated(e);
             Native.EnableDarkTitleBar(Handle);
+            try { Native.WTSRegisterSessionNotification(Handle, Native.NOTIFY_FOR_THIS_SESSION); } catch { }
             if (!_allowExit) RegisterAllHotkeys();
             if (!_updateChecked)
             {
                 _updateChecked = true;
-                CheckForUpdates(false);
+                if (_controller.Settings.AutoCheckUpdates) CheckForUpdates(false);
             }
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            try { Native.WTSUnRegisterSessionNotification(Handle); } catch { }
             UnregisterAllHotkeys();
             base.OnHandleDestroyed(e);
+        }
+
+        private void ScheduleResumeReapply()
+        {
+            if (_disposedOrDisposing() || _resumeQueued || !IsHandleCreated) return;
+            _resumeQueued = true;
+            try
+            {
+                BeginInvoke(new MethodInvoker(delegate
+                {
+                    _resumeQueued = false;
+                    if (_disposedOrDisposing()) return;
+                    _controller.HandleResume();
+                    // Driver resets can arrive slightly after the resume/unlock notification,
+                    // so verify once more shortly afterwards.
+                    if (_resumeTimer == null)
+                    {
+                        _resumeTimer = new Timer();
+                        _resumeTimer.Interval = 1500;
+                        _resumeTimer.Tick += delegate
+                        {
+                            _resumeTimer.Stop();
+                            if (!_disposedOrDisposing()) _controller.HandleResume();
+                        };
+                    }
+                    _resumeTimer.Stop();
+                    _resumeTimer.Start();
+                }));
+            }
+            catch { _resumeQueued = false; }
         }
 
         protected override void WndProc(ref Message m)
@@ -647,6 +746,21 @@ namespace GameTune
                     }
                     catch { _displayChangeQueued = false; }
                 }
+                return;
+            }
+            if (m.Msg == Native.WM_POWERBROADCAST)
+            {
+                base.WndProc(ref m);
+                int ev = m.WParam.ToInt32();
+                if (ev == Native.PBT_APMRESUMEAUTOMATIC || ev == Native.PBT_APMRESUMESUSPEND
+                    || ev == Native.PBT_APMRESUMECRITICAL)
+                    ScheduleResumeReapply();
+                return;
+            }
+            if (m.Msg == Native.WM_WTSSESSION_CHANGE)
+            {
+                base.WndProc(ref m);
+                if (m.WParam.ToInt32() == Native.WTS_SESSION_UNLOCK) ScheduleResumeReapply();
                 return;
             }
             base.WndProc(ref m);
@@ -751,6 +865,7 @@ namespace GameTune
                     _controller.SettingsChanged -= OnSettingsChanged;
                 }
                 catch { }
+                if (_resumeTimer != null) { try { _resumeTimer.Stop(); _resumeTimer.Dispose(); } catch { } }
                 if (_quickPanel != null) { try { _quickPanel.Dispose(); } catch { } }
                 if (_tray != null) { try { _tray.Visible = false; _tray.Dispose(); } catch { } }
                 if (_trayMenu != null) { try { _trayMenu.Dispose(); } catch { } }
